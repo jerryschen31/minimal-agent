@@ -16,14 +16,23 @@ go run .
 
 If you want to use a remote-hosted model, make sure you configure API keys for your LLM of choice. If using a local model with Ollama, see `config.local.json` for an example configuration.
 
+**Notes**
+
 [Running thoughts](THOUGHTS.md)<br>
 [Running decisions](DECISIONS.md)<br>
 [Running session notes](SESSION.md)<br>
+
 [Objective file format](docs/objective-format.md) and [plan file format](docs/plan-format.md): you write the objective, the planner turns it into a plan, autonomous mode runs the plan ([example objective](examples/objective-example.md), [its plan](examples/objective-example.plan.md)).<br>
 [Auto mode](docs/auto-mode.md): running a plan unattended, approvals, crashes and resume, exit codes.
 
-[MVP 1](mvps/mvp1/): I planned, coding agent wrote code (Fable 5.1)<br>
-[MVP 2](mvps/mvp2/learn/): I designed and coded several iterations, with a coding agent as thinking partner and pair programmer (Sonnet 5.5)<br>
+**Code History**
+
+[MVP 1](mvps/mvp1/)<br>
+Barebones ReAct agent harness with subagents and MCP tool support. I planned, coding agent wrote Go code (Fable 5.1). It's actually quite impressive what the coding agent can build one-shot.<br>
+
+[MVP 2](mvps/mvp2/learn/)<br>
+I designed and coded over many iterations, with a coding agent as thinking partner and pair programmer (Sonnet 5.5). This epic is where I learned the most about Go programming fundamentals.<br>
+
 [dea1a4f](https://github.com/jerryschen31/minimal-agent/tree/dea1a4f00121598ac380dc81eddb79a270b8620c): MVP 2 code refactored into main codebase<br>
 [e5ba43a](https://github.com/jerryschen31/minimal-agent/tree/e5ba43a6b77e8571d24dcd16df0ab085cbc87ab2): Added an interactive line editor for a better chat prompt UX and added a debug mode<br>
 [b6d73eb](https://github.com/jerryschen31/minimal-agent/tree/b6d73ebd7d312245717a2fcd13987dfe87ee275b): I planned and guided an agent to build an autonomous mode MVP - works well. I'll use this MVP code as a guide for the full build out.<br>
