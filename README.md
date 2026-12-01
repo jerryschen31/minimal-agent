@@ -56,12 +56,10 @@ Added built-in filesystem and run-command tools, with an eye on being extra care
 MCP server setup and error hardening<br>
 
 [173e50e](https://github.com/jerryschen31/minimal-agent/tree/173e50ea54b3ee02d7a6fdf96f7e860667f91a68)<br>
-Plan mode. A conversation with a planner LLM turns a user-written objective file into a formal plan to be followed by agents.<br>
-[Objective file format](docs/objective-format.md) and [plan file format](docs/plan-format.md), with ([example objective](examples/objective-example.md), [its plan](examples/objective-example.plan.md)).<br>
+Plan mode. A conversation with a planner LLM turns a user-written objective file into a formal plan to be followed by agents. [Objective file format](docs/objective-format.md) and [plan file format](docs/plan-format.md), with ([example objective](examples/objective-example.md), [its plan](examples/objective-example.plan.md)).<br>
 
 [da68363](https://github.com/jerryschen31/minimal-agent/tree/da683636e254627f46c2616043416a874b3c7844)<br>
-Autonomous mode v1. Go code handles starting same-process worker agents to execute on tasks from the plan file. After a worker agent deems a task is complete, it passes this info to a director LLM, that decides if/when a task is done.<br>
-[Auto mode](docs/auto-mode.md): running a plan unattended, approvals, crashes and resume, exit codes.<br>
+Autonomous mode v1. Go code handles starting same-process worker agents to execute on tasks from the plan file. After a worker agent deems a task is complete, it passes this info to a director LLM, that decides if/when a task is done. [Auto mode](docs/auto-mode.md) runs a plan unattended with optional approvals, run state tracking and post-crash resume.<br>
 
 [f65d227](https://github.com/jerryschen31/minimal-agent/tree/f65d22740e92b18b728dbc86d98acbd91ec8612a)<br>
 Added token usage tracking. This will be important once we implement more extensive autonomous mode.<br>
