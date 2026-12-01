@@ -1,13 +1,16 @@
-# DECISIONS.md — mvp2 design decision log (mvp2/learn/ and the repo-root migration)
+# DECISIONS.md — design decision log
 
-This file is the durable record of *what was decided, why, and when* for the `mvp2/learn/`
+This file is the durable record of *what was decided, why, and when* for this agent harness
 build-out. It is not a status report — for "what's in progress right now / what to do next,"
-see `SESSION.md`. A decision belongs here once it's settled (even if later reversed); a TODO
-or an in-flight question belongs in `SESSION.md` until it resolves into a decision, at which
-point it should move here.
+see `SESSION.md`. A decision belongs here once it's settled (even if later reversed) - this includes 
+decisions to defer a feature; a TODO or an in-flight question belongs in `SESSION.md` until it 
+resolves into a decision, at which point it should move here.
 
 Each entry: **what was decided**, **why**, **files affected**, **date**, and **status**
 (`active` / `superseded by <entry>` / `deferred`).
+
+In essence, this file serves as a long-term memory of decisions, both for myself and for coding agents
+working on this codebase.
 
 **Ordering rule (Jerry, 2026-10-19): the Decision log is chronological, oldest first, newest last.**
 Entries are ordered by the date the decision was first made. To record a new decision, **append a new
@@ -219,7 +222,6 @@ is a Copilot comment on PR #9 (the line editor / per-turn Ctrl+C work).
      debug setting, one `debug` switch could cover both.
    - **Resolved 2026-10-09** (see "Debug output behind `-debug`"): printed only in debug mode, and to
      `cs.OutBuffer` (`DebugChatContext` now takes a writer) instead of process stdout.
-
 
 6. **`http` -> `https` redirects from a remote MCP server are rejected** (`mcpconnect/conn.go`,
    `newRemoteHTTPClient`; added with the PR #7 redirect fix, not a Copilot comment).
