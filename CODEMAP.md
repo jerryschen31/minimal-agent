@@ -229,6 +229,7 @@ autorun.go
   func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []string)
   func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gates promptReader) runResult
   func askGate(ctx context.Context, ar *autoRun, t plan.Task, gates promptReader, w io.Writer) (state.StopReason, error)
+  func askRerunExternal(ctx context.Context, ar *autoRun, s taskStep, gates promptReader, w io.Writer) (bool, state.StopReason, error)
   func runTask(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, t plan.Task, deps map[string]string, crash string) (string, state.StopReason, error)
   func finishFailed(ar *autoRun, t plan.Task, summary, verdict string, used state.Usage, err error) error
   func (ar *autoRun) end(cs *ChatSession, res runResult, traceDir, traceRunID string, w io.Writer) error
@@ -346,6 +347,7 @@ planupdate.go
   func (u *planUpdate) release()
   func (u *planUpdate) job(cs *ChatSession, pd *planModeDetails) (plannerJob, *planner.UpdatePlan)
   func changedTasks(old, p plan.Plan) string
+  func askReruns(ctx context.Context, cs *ChatSession, reader promptReader, p plan.Plan, st state.PlanState) (plan.Plan, error)
 
 react.go
   func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)

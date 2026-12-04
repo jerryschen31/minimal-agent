@@ -106,7 +106,8 @@ How to update the plan, with update_plan:
   tasks t1, t2, t3" above); never use an ID the plan has or had.
 - A run skips done tasks only up to the first task that is changed, added or not done; every task after that runs
   again, even an unchanged one. So put new tasks after the existing ones unless they must come earlier, and don't change
-  a done task without a reason.
+  a done task without a reason. (The user is asked about each done task that would run again; a "keep done:" line means
+  they said no, and "keep" keeps that answer.)
 - Leave "title" and "summary" empty to keep them. Give "assumptions" in full (empty if there are none).
 
 You can look at the working directory with your tools before updating. Don't ask the user questions: when you have to

@@ -65,6 +65,12 @@ Accept this update? [Y/n]:
   done it stays done. Changed and added tasks are shown in full above the summary.
 - **What the next run does** is shown on the right. A run skips done tasks only up to the first task that is changed,
   added or not done; every task after it runs again. Changes near the end of the plan cost less.
+- **Before you accept, each done task that would run again only because an earlier task runs is asked about:**
+  `t4: Test gameplay (done in run 0001) runs again after t3. Run it again? [Y/n]`. The default is yes for a task in the
+  working directory (an earlier task changed, so its result is likely out of date) and **no for an `effects: external`
+  task** (running it again repeats the email or the trade). A no writes `keep done: not re-run after t3 changed (plan
+  version 2)` into the task: the task is skipped from then on, until it changes itself. `-y` asks nothing: workdir
+  tasks run again, and external ones are asked at run time.
 - **Removing a task undoes nothing:** files it made stay. If they should go, say so in the objective and the planner
   adds a task that removes them.
 - The plan keeps its `plan_id` and gets the next `plan_version`, so its run history stays with it. While a run of the
@@ -152,13 +158,14 @@ then a blank line and the body:
 |---|---|
 | `depends: t1, t2` | tasks that must be done first |
 | `reason:` | why this plan version added or changed the task (only on those) |
-| `effects: external` | the task acts outside the working directory (a trade, an email, a submission): it can't be checked for drift, is never re-run automatically, and each action gets a key so a resumed run can't repeat it |
+| `keep done:` | you chose not to run this done task again when an earlier one changed: it is skipped until it changes itself (plan mode writes it) |
+| `effects: external` | the task acts outside the working directory (a trade, an email, a submission): it can't be checked for drift, once done it never runs again without your yes (default no), and each action gets a key so a resumed run can't repeat it |
 | `gate:` | why the task must ask you before it runs |
 | `needs:` | the capabilities it needs, in plain words: tasks don't name tools |
 | `done when:` | how to tell the task is done |
 
 - **IDs are never renumbered or reused.** A task without an ID gets the next free number.
-- A task's **definition** is everything except `reason`: changing it marks the task changed for the next run.
+- A task's **definition** is everything except `reason` and `keep done`: changing it marks the task changed for the next run.
 
 ## Writing or tweaking one by hand
 

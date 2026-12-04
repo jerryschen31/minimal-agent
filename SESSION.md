@@ -1760,3 +1760,11 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   `Test_Unit_PlanMode_EditObjective_UpdatesPlan`, `_No`, `_ExitWithoutSave`, `_EndOfInput`, `_NotAskedWithYes`,
   `Test_Unit_EditNote`; no existing test changed. The plan-update slice (U0–U3 + E1) is done; **next:** a live run
   with gpt-5-mini on `examples/objective-test-5.md` (edit round + update), then step 3 (orchestrator mode).
+- **Re-run questions built** (same day, from the PR's Copilot review; see `DECISIONS.md § 2026-12-03 — Re-runs ask
+  first`): plan mode asks "Run it again?" for each done task an update would re-run (default Y, N for external), a no
+  writes `keep done:`; auto mode asks before re-running any done external task (`askRerunExternal`). New:
+  `plan.Task.KeepDone`, `taskStep.Kept`, `state.GateAnswered.Question` / `QuestionRerun`, `askReruns`. Tests:
+  `Test_Unit_Cleanup_KeepDone`, `Test_Unit_UpdatePlan_KeepDoneStaysUntilChanged`, `Test_Unit_TasksToRun_KeepDone`,
+  `Test_Unit_AutoRun_ExternalRerunAsks`, `_ExternalRerunWaitsOrKept`, `Test_Unit_PlanMode_UpdateAsksReruns`,
+  `_UpdateRerunsEndOfInputAndYes`; no existing test changed or removed. Copilot's `config.template.json` comment: no
+  change (Jerry). **Next:** unchanged (live gpt-5-mini run, then step 3).

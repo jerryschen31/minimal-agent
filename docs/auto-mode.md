@@ -25,7 +25,7 @@ there and tells you about any small slips it fixed while reading (the file itsel
 3. Runs the tasks in `depends` order. Done, unchanged tasks at the start of that order are skipped; from the first task
    that has to run (new, changed, failed or interrupted), **every task after it runs too**, even a done, unchanged one
    (shown as `rerun tN: … runs again after tM`). A done task also runs again if a task before it finished later (a
-   re-run that was cut short). To change what a plan does, edit its objective and run plan mode again: it updates the
+   re-run that was cut short). A done task with a `keep done:` line (your no in plan mode) is skipped wherever it is. To change what a plan does, edit its objective and run plan mode again: it updates the
    plan and shows what the next run will skip and run ([the plan file](plan-format.md#changing-the-objective-the-plan-is-updated)).
 4. For each task, a **worker** (the agent, starting from a fresh conversation) does the task. It is told the plan's
    objective, the task, and what the tasks it depends on reported. Then a **director** (a second conversation with the
@@ -64,6 +64,9 @@ The only questions auto mode asks come **before** work starts:
 - **Gates.** A task with a `gate:` line asks `Run it? [y/N]` before it starts. `-y` never answers a gate. No answer
   possible (no terminal) stops the run with `waiting`; no stops it with `declined`. Run it again on a terminal: done
   tasks are skipped and the gate is asked again.
+- **A done external task that would run again** (an earlier task runs, or it changed) asks `… was done in run 0001;
+  it runs again after t1. Run it again? [y/N]`. `-y` never answers it. No skips it in this run only (the run goes on);
+  no terminal stops the run with `waiting`. To stop being asked, answer no in plan mode, which writes `keep done:`.
 - **After a crash** (below).
 
 ## Crashes and resuming

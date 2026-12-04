@@ -359,6 +359,7 @@ func taskHeadingLine(t Task) string {
 const (
 	fieldDepends  = "depends"
 	fieldReason   = "reason"
+	fieldKeepDone = "keep done"
 	fieldEffects  = "effects"
 	fieldGate     = "gate"
 	fieldNeeds    = "needs"
@@ -368,7 +369,7 @@ const (
 // fieldLines returns t's field lines in standard order, leaving out empty fields.
 //
 // Notes:
-//   - "depends: t1, t2", "reason: …", "effects: external", "gate: …", "needs: …", "done when: …".
+//   - "depends: t1, t2", "reason: …", "keep done: …", "effects: external", "gate: …", "needs: …", "done when: …".
 func fieldLines(t Task) []string {
 	var out []string
 	if len(t.Depends) > 0 {
@@ -376,6 +377,7 @@ func fieldLines(t Task) []string {
 	}
 	for _, f := range []struct{ key, value string }{
 		{fieldReason, t.Reason},
+		{fieldKeepDone, t.KeepDone},
 		{fieldEffects, t.Effects},
 		{fieldGate, t.Gate},
 		{fieldNeeds, t.Needs},
@@ -410,7 +412,7 @@ func readField(s string) (key, value string, depends []string, ok bool) {
 	case "depends", "depends on":
 		ids, ok := parseDepends(v)
 		return fieldDepends, v, ids, ok
-	case "reason", "gate", "needs", "done when":
+	case "reason", "keep done", "gate", "needs", "done when":
 		return k, v, nil, v != ""
 	case "effects", "effect":
 		return fieldEffects, strings.ToLower(v), nil, v != ""
@@ -444,6 +446,8 @@ func parseFields(body []line, t *Task) (rest []line, fixes []Fix) {
 			t.Depends = ids
 		case fieldReason:
 			t.Reason = value
+		case fieldKeepDone:
+			t.KeepDone = value
 		case fieldEffects:
 			t.Effects = value
 		case fieldGate:

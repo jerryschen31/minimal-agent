@@ -5353,3 +5353,32 @@ U3 plan-mode wiring, E1 "Edit objective? [Y/n]" after "Run now? N". Claude build
   task re-runs nothing. *Downside:* a small change to an early task re-runs everything after it (tokens and time); the
   budgets bound it and the summary shows it before you accept.
 - **No plan update while a run of the plan holds its lock** (`Home.Lock`).
+
+### 2026-12-03 — Re-runs ask first: plan mode asks per task, "keep done:", external tasks never re-run silently
+
+From a Copilot review comment on the re-run rule (entry above): a done, unchanged `effects: external` task was re-run
+whenever an earlier task ran, repeating an irreversible action, although `plan.EffectsExternal`'s comment and
+`plan-format.md` promised "never re-run automatically". Nothing in `agent/` had ever read `Effects`, so even a changed
+external task re-ran without a question before the cascade existed. Jerry's direction: ask during planning (it is
+interactive anyway), because a changed upstream task usually does make downstream ones stale.
+
+- **Plan mode asks, in Go, before "Accept this update?":** for each done task that `tasksToRun` marks `RerunAfter`,
+  "Run it again?" (`askReruns`, `agent/planupdate.go`). *Why Go, not the planner:* `tasksToRun` knows exactly which tasks
+  run again; a model can miss one, and missing an external task is the costly case. Order recomputed after each no (a
+  kept task may have been what made a later one run).
+- **Defaults (Jerry): yes for workdir tasks, no for external ones.** `-y` asks nothing: workdir tasks run again,
+  external ones are left to the run-time question.
+- **A no is stored in the plan as `keep done: not re-run after tN changed (plan version V)`** (`plan.Task.KeepDone`, not
+  in `DefinitionHash`, like `reason`). `tasksToRun` skips a done, unchanged task with it wherever it is (`taskStep.Kept`)
+  without stopping the cascade for later tasks. **It stays until the task changes (Jerry):** `keep` copies it, `change`
+  drops it. *Downside:* if a still-earlier task changes later, the kept task stays skipped without a question; the
+  summary shows it as "done, kept (keep done)".
+- **Run-time check (Copilot's "explicit gate"):** in `runPlan`, a done external task that isn't skipped (re-run by the
+  cascade, changed, or hand-edited) asks `Run it again? [y/N]` like a gate (`askRerunExternal`): journaled as
+  `gate_answered` with `question: "rerun"`; no (or Ctrl+D) skips it in this run only and the run goes on; no terminal →
+  `waiting` (exit 3); `-yes` never answers it. This makes the "never re-run without a person's yes" promise true for
+  every path, not only plan mode.
+- `tasksToRun`'s out-of-order case now names the skipped task that finished later (`lastID`) instead of the task just
+  before, so a kept task in between isn't named; same result as before when nothing is kept.
+- The second Copilot comment (`config.template.json` replaces chat mode's `askRules`): no change, by Jerry's call; the
+  template is for plan and auto mode only.

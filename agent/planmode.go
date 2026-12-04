@@ -208,7 +208,8 @@ func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //   - A stale plan (fromFlag, the objective changed since it was made) is updated, not replaced (DECISIONS.md
 //     § 2026-12-03): startPlanUpdate takes the plan's lock (a run in progress is an error) and loads its run history,
 //     the planner runs with update_plan (planUpdate.job), and the changed and added tasks are shown in full, then
-//     updateSummary, then "Accept this update? [Y/n]: ". Turning it down works as for a new plan; after /save the
+//     updateSummary, then askReruns (for each done task that would run again because an earlier one runs: "Run it
+//     again?", default yes, no for an external task; a no writes "keep done:"), then "Accept this update? [Y/n]: ". Turning it down works as for a new plan; after /save the
 //     update runs again, from the same plan on disk. The lock is released before "Run now?" (and on any other way out).
 //   - The plan goes to pd.PlanPath (-plan, else next to the objective). A file there that is not a plan (no front
 //     matter, and Cleanup fails or finds no tasks) is the user's own file: only at a -plan path, and it is replaced
@@ -294,6 +295,14 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			fmt.Fprint(w, "\n"+p.Body()+"\n"+plan.Summary(p)) // the plan as its file will read (no front matter), then the summary
 		}
 
+		if upd != nil {
+			// done tasks the update would run again only because an earlier one runs: ask about each (-yes: none asked)
+			if p, err = askReruns(ctx, cs, reader, p, upd.state); errors.Is(err, io.EOF) {
+				return noPlan()
+			} else if err != nil {
+				return err
+			}
+		}
 		accept := cs.Config.AssumeYes
 		if !accept {
 			answer, err := reader.AskLine(ctx, question)

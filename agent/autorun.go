@@ -173,6 +173,7 @@ type runResult struct {
 type taskStep struct {
 	Task       plan.Task
 	Skip       bool   // done in an earlier run with the same definition hash, and after every task before it (tasksToRun)
+	Kept       bool   // skipped only because the plan says "keep done:" (the user chose not to re-run it)
 	DoneRun    int    // the run that last started or finished it (shown for Skip and RerunAfter)
 	RerunAfter string // a done, unchanged task that runs again: the earlier task that makes it run; "" otherwise
 }
@@ -306,14 +307,15 @@ func hasPlanID(path, id string) bool {
 //     (DECISIONS.md § 2026-12-03 — Plan update). [agent] So the done tasks are always a block at the start of the order,
 //     as a run that stops at its first unfinished task leaves them. The finish-order check catches a re-run that was cut
 //     short: if t3 and t4 ran again and the run stopped before t5, t5 finished before t4 did and runs again.
-//   - RerunAfter names, for a done, unchanged task that runs anyway, the task before it that runs (or that finished after
-//     it).
+//   - RerunAfter names, for a done, unchanged task that runs anyway, the task before it that runs (or the skipped task
+//     that finished after it).
+//   - A done, unchanged task with "keep done:" (the user's answer in plan mode) is skipped wherever it is (Kept), and
+//     changes nothing for the tasks after it: a task that runs before it still makes them run.
 //   - A cycle or an unknown dependency can't happen (CheckComplete refuses both); if one did, the rest keep file order.
 func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []string) {
 	placed := map[string]bool{}
-	last := 0  // FinishOrder of the last skipped task
-	from := "" // the first task that runs; every task after it runs too
-	prev := "" // the task before this one in the order
+	last, lastID := 0, "" // FinishOrder and ID of the last skipped task (Kept ones aside)
+	from := ""            // the first task that runs; every task after it runs too
 	remaining := slices.Clone(p.Tasks)
 	for len(remaining) > 0 {
 		i := slices.IndexFunc(remaining, func(t plan.Task) bool {
@@ -329,17 +331,18 @@ func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []st
 		current := seen && ts.Status == state.TaskDone && ts.DefHash == t.DefinitionHash()
 		step := taskStep{Task: t, DoneRun: ts.Run}
 		switch {
+		case current && t.KeepDone != "":
+			step.Skip, step.Kept = true, true
 		case from == "" && current && ts.FinishOrder > last:
-			step.Skip, last = true, ts.FinishOrder
-		case from == "" && current: // done and unchanged, but the task before it finished later
-			from, step.RerunAfter = t.ID, prev
+			step.Skip, last, lastID = true, ts.FinishOrder, t.ID
+		case from == "" && current: // done and unchanged, but a task skipped before it finished later
+			from, step.RerunAfter = t.ID, lastID
 		case from == "":
 			from = t.ID
 		case current:
 			step.RerunAfter = from
 		}
 		steps = append(steps, step)
-		prev = t.ID
 	}
 	inPlan := map[string]bool{}
 	for _, t := range p.Tasks {
@@ -360,6 +363,7 @@ func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []st
 // Notes:
 //   - Serial: one task at a time (runTask: worker, director, retries). A task that doesn't end done stops the run; the
 //     tasks after it are "not started".
+//   - A done external task that would run again is asked about first (askRerunExternal: no skips it in this run).
 //   - A task with a gate is asked about first (askGate; gates is nil when there is nobody to ask): no answer possible
 //     → "waiting", no → "declined", yes → it runs. -yes never answers a gate.
 //   - The worker of a task is told the summaries of the tasks it depends on, from this run or an earlier one.
@@ -391,7 +395,11 @@ func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gat
 	for i, s := range steps {
 		t := s.Task
 		if s.Skip {
-			fmt.Fprintf(w, "  skip %s: %s (done in run %04d, unchanged)\n", t.ID, t.Title, s.DoneRun)
+			why := "unchanged"
+			if s.Kept {
+				why = "keep done: " + t.KeepDone
+			}
+			fmt.Fprintf(w, "  skip %s: %s (done in run %04d, %s)\n", t.ID, t.Title, s.DoneRun, why)
 			res.skipped++
 			continue
 		}
@@ -402,6 +410,16 @@ func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gat
 		// gate is not asked
 		if _, _, ok := ar.allowance(cs.Config.RunTokenBudget, 0, model.Usage{}); !ok {
 			return stop(i, state.StopBudget, ar.budgetError(cs.Config.RunTokenBudget, model.Usage{}))
+		}
+		if ts := ar.before.Tasks[t.ID]; t.External() && ts.Status == state.TaskDone {
+			again, reason, err := askRerunExternal(ctx, ar, s, gates, w)
+			if reason != "" {
+				return stop(i, reason, err)
+			}
+			if !again {
+				res.skipped++
+				continue
+			}
 		}
 		if t.Gate != "" {
 			if reason, err := askGate(ctx, ar, t, gates, w); reason != "" {
@@ -469,6 +487,54 @@ func askGate(ctx context.Context, ar *autoRun, t plan.Task, gates promptReader, 
 		return state.StopDeclined, nil
 	}
 	return "", nil
+}
+
+// askRerunExternal asks whether external task s.Task, done in an earlier run, may run again, records the answer, and
+// returns it, or the stop reason when nobody can answer.
+//
+// Notes:
+//   - [agent] An external task acts outside the workdir (an email, a trade): running it again repeats that, so it never
+//     happens without a person's yes, whatever made it run (an earlier task re-ran, its definition changed, a hand
+//     edit). Default no (DECISIONS.md § 2026-12-03 — Re-runs ask first).
+//   - Asked like a gate: gates nil (no terminal) → "waiting", nothing recorded; -yes never answers it.
+//   - The answer goes to the journal as gate_answered with question "rerun". No, or Ctrl+D, skips the task in this run
+//     only; the run goes on (tasks after it see its earlier summary). The next run asks again; to stop being asked,
+//     answer no to plan mode's re-run question, which writes "keep done:" into the plan.
+//   - Ctrl+C at the question → "interrupted". The wait is not running time (ar.gateWaits).
+func askRerunExternal(ctx context.Context, ar *autoRun, s taskStep, gates promptReader, w io.Writer) (bool, state.StopReason, error) {
+	t := s.Task
+	why := "its definition changed"
+	if s.RerunAfter != "" {
+		why = "it runs again after " + s.RerunAfter
+	}
+	if gates == nil {
+		fmt.Fprintf(w, "%s acts outside the workdir (effects: external), was done in run %04d, and %s; there is no terminal "+
+			"to ask whether to run it again. Run again on a terminal, or answer no in plan mode to keep it done.\n", t.ID, s.DoneRun, why)
+		return false, state.StopWaiting, nil
+	}
+	asked := time.Now()
+	answer, err := gates.AskLine(ctx, fmt.Sprintf("%s: %s (effects: external) was done in run %04d; %s. Run it again? [y/N]: ",
+		t.ID, t.Title, s.DoneRun, why))
+	waited := time.Since(asked)
+	ar.gateWaits += waited
+	if err != nil && !errors.Is(err, io.EOF) {
+		if ctx.Err() != nil {
+			return false, state.StopInterrupted, nil
+		}
+		return false, state.StopError, err
+	}
+	yes := err == nil && isYes(answer, false)
+	recorded := "no"
+	if yes {
+		recorded = "yes"
+	}
+	if jerr := ar.journal.Append(state.EventGateAnswered, t.ID, state.GateAnswered{Question: state.QuestionRerun, Answer: recorded, WaitedMS: waited.Milliseconds()}); jerr != nil {
+		return false, state.StopError, jerr
+	}
+	if !yes {
+		fmt.Fprintf(w, "  skip %s: %s (done in run %04d; you chose not to run it again)\n", t.ID, t.Title, s.DoneRun)
+	}
+	return yes, "", nil
 }
 
 // runTask runs task t until the director judges it done or it has had cs.Config.MaxTaskAttempts attempts, and returns

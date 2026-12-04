@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,7 +22,7 @@ import (
 // Notes:
 //   - The statuses come from tasksToRun, the runner's own rule, so "skipped" and "runs again" are what the next run
 //     will do (DECISIONS.md § 2026-12-03 — Plan update: the re-run rule).
-//   - Status by task: "done, skipped"; "done, runs again after tN" (RerunAfter); "done, runs again (changed)";
+//   - Status by task: "done, skipped"; "done, kept (keep done)" (Kept); "done, runs again after tN" (RerunAfter); "done, runs again (changed)";
 //     "failed", "interrupted", "cut off by a crash"; "new" (added, never run); "not run yet". A removed task that ran
 //     says "removed (done in run 0001; its files stay)": a removal undoes nothing.
 //   - st with no tasks (the plan never ran) leaves the statuses and the "Next run" line out.
@@ -58,6 +59,8 @@ func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.Plan
 		}
 		s := byID[c.Task.ID]
 		switch {
+		case s.Kept:
+			n.Status = "done, kept (keep done)"
 		case s.Skip:
 			n.Status = "done, skipped"
 		case s.RerunAfter != "":
@@ -187,4 +190,49 @@ func changedTasks(old, p plan.Plan) string {
 		}
 	}
 	return b.String()
+}
+
+// askReruns asks, for each done task that the update p would run again only because an earlier task runs
+// (tasksToRun's RerunAfter), whether to run it again, and returns p with "keep done:" set on each task answered no.
+//
+// Notes:
+//   - [agent] Asked here, in Go, not by the planner: tasksToRun knows exactly which tasks run again, and a model could
+//     miss one (DECISIONS.md § 2026-12-03 — Re-runs ask first). Default yes for a task in the workdir (an earlier task
+//     changed, so its output is likely stale), no for an external one (running it again repeats an email or a trade).
+//   - One question at a time, the order worked out again after each no: a kept task may have been what made a later
+//     one run (tasksToRun's finish-order check), so that one is then skipped and not asked.
+//   - A no is written as "keep done: not re-run after tN changed (plan version V)"; it stays until the task changes.
+//   - -yes asks nothing: tasks in the workdir run again; external ones are left to auto mode's run-time question
+//     (askRerunExternal).
+//   - Ctrl+D returns io.EOF (the caller writes nothing).
+func askReruns(ctx context.Context, cs *ChatSession, reader promptReader, p plan.Plan, st state.PlanState) (plan.Plan, error) {
+	if cs.Config.AssumeYes {
+		return p, nil
+	}
+	p.Tasks = slices.Clone(p.Tasks)
+	asked := map[string]bool{}
+	for {
+		steps, _ := tasksToRun(p, st)
+		i := slices.IndexFunc(steps, func(s taskStep) bool { return s.RerunAfter != "" && !asked[s.Task.ID] })
+		if i < 0 {
+			return p, nil
+		}
+		s := steps[i]
+		asked[s.Task.ID] = true
+		t, def, hint, effects := s.Task, true, "[Y/n]", ""
+		if t.External() {
+			def, hint, effects = false, "[y/N]", "effects: external, "
+		}
+		answer, err := reader.AskLine(ctx, fmt.Sprintf("%s: %s (%sdone in run %04d) runs again after %s. Run it again? %s: ",
+			t.ID, t.Title, effects, s.DoneRun, s.RerunAfter, hint))
+		if err != nil {
+			return p, err
+		}
+		if isYes(answer, def) {
+			continue
+		}
+		at := slices.IndexFunc(p.Tasks, func(x plan.Task) bool { return x.ID == t.ID })
+		p.Tasks[at].KeepDone = fmt.Sprintf("not re-run after %s changed (plan version %d)", s.RerunAfter, p.Version)
+		fmt.Fprintf(cs.OutBuffer, "%s stays done; it runs again only once it changes.\n", t.ID)
+	}
 }

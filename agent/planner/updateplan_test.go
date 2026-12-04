@@ -276,3 +276,18 @@ func Test_Unit_UpdatePlan_KeepClearsReason(t *testing.T) {
 		t.Errorf("the updated plan still has a reason line:\n%s", tool.Accepted.Markdown())
 	}
 }
+
+// - Verify keep copies a task's "keep done:" line (the user's no holds) and change drops it (a changed task runs)
+func Test_Unit_UpdatePlan_KeepDoneStaysUntilChanged(t *testing.T) {
+	old := readCurrent(t)
+	old.Tasks[0].KeepDone, old.Tasks[1].KeepDone = "not re-run after t0 changed (plan version 1)", "the same"
+	tool := NewUpdatePlan(old, newObjective, testMaxTasks, nil)
+	args := updateArgs{Operations: []updateOp{{Op: "keep", ID: "t1"}, {Op: "change", ID: "t2", Reason: "r", Task: newTask("Test it", "t1")},
+		{Op: "keep", ID: "t3"}}}
+	if _, err := callUpdate(t, tool, args); !errors.Is(err, tools.ErrEndTurn) {
+		t.Fatal(err)
+	}
+	if got := tool.Accepted.Tasks; got[0].KeepDone != old.Tasks[0].KeepDone || got[1].KeepDone != "" {
+		t.Errorf("keep done: t1 %q (want kept), t2 %q (want dropped)", got[0].KeepDone, got[1].KeepDone)
+	}
+}

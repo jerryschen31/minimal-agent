@@ -135,6 +135,8 @@ go run . -mode plan -obj <file|text> [-y]        # plan an objective file (or te
                                                  # objective changed since its plan: the plan is UPDATED (update_plan:
                                                  # keep/change/add/remove; same plan_id, version + 1), "Accept this
                                                  # update? [Y/n]"; refused while a run holds the plan's lock.
+                                                 # Before it: "Run it again?" per done task the update re-runs
+                                                 # (Y; N if external); a no writes "keep done:" into the task
                                                  # After "Run now? N": "Edit objective? [Y/n]" reopens the chat (the
                                                  # model recaps); /save updates the plan, then "Run now?" again
 go run . -mode plan -obj <file> -plan <file>     # write the plan to a file you name (a non-plan file there is replaced

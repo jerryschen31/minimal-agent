@@ -351,3 +351,85 @@ func Test_Unit_PlanMode_UpdateYes(t *testing.T) {
 		t.Errorf("version = %d, want 2", p.Version)
 	}
 }
+
+// rerunPlanArgs are propose_plan arguments for a three-task plan whose t3 acts outside the workdir.
+const rerunPlanArgs = `{"title":"Word counter","summary":"Write, test, publish.","tasks":[` +
+	`{"id":"t1","title":"Write wc.go","needs":"write files in the working directory","done_when":"wc.go exists","body":"Count words on stdin."},` +
+	`{"id":"t2","title":"Test it","depends":["t1"],"needs":"run go test","done_when":"go test passes","body":"Run go test."},` +
+	`{"id":"t3","title":"Publish it","depends":["t2"],"effects":"external","needs":"post to the web","done_when":"it is posted","body":"Post it."}]}`
+
+// rerunUpdateArgs changes t1 and keeps t2 and t3, so both would run again after t1.
+const rerunUpdateArgs = `{"operations":[{"op":"change","id":"t1","reason":"count lines too","task":{"title":"Write wc.go",` +
+	`"needs":"write files in the working directory","done_when":"wc.go exists","body":"Count words and lines on stdin."}},` +
+	`{"op":"keep","id":"t2"},{"op":"keep","id":"t3"}]}`
+
+// newRerunFixture returns a stale-plan fixture for rerunPlanArgs whose tasks all ran (done in run 0001), with the
+// planner scripted to answer rerunUpdateArgs; it returns the plan's path and the plan file's bytes.
+func newRerunFixture(t *testing.T) (*chatSessionFixture, string, []byte) {
+	t.Helper()
+	fx, _, path := newFlagPlanFixture(t, countObjective)
+	fx.Session.Config.StateDir = filepath.Join(t.TempDir(), "state")
+	before := writePlanFor(t, path, oldObjective, rerunPlanArgs)
+	planPath := plan.PathFor(path)
+	writeRunHistory(t, fx.Session.Config.StateDir, planPath, "t1", "t2", "t3")
+	fx.Provider.Script = []model.ChatMessage{modeltest.AssistantToolCall("u1", "update_plan", rerunUpdateArgs)}
+	return fx, planPath, before
+}
+
+//   - Verify each done task the update would run again after t1 is asked about, default yes for t2 (workdir) and no
+//     for t3 (external); a no writes "keep done:" into the plan, a yes writes nothing
+func Test_Unit_PlanMode_UpdateAsksReruns(t *testing.T) {
+	const kept = "not re-run after t1 changed (plan version 2)"
+	tests := []struct {
+		name, input    string
+		keepT2, keepT3 string
+	}{
+		{"defaults: t2 runs, t3 kept", "\n\ny\nn\n", "", kept},
+		{"t2 kept, t3 runs", "n\ny\ny\nn\n", kept, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fx, planPath, _ := newRerunFixture(t)
+			if err := runPlanModeWith(t, fx, tt.input); err != nil {
+				t.Fatalf("planMode: %v\n%s", err, fx.Out.String())
+			}
+			out := fx.Out.String()
+			for _, want := range []string{
+				"t2: Test it (done in run 0001) runs again after t1. Run it again? [Y/n]: ",
+				"t3: Publish it (effects: external, done in run 0001) runs again after t1. Run it again? [y/N]: ",
+				"Accept this update? [Y/n]: ",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			p := readPlanFile(t, planPath)
+			if p.Tasks[1].KeepDone != tt.keepT2 || p.Tasks[2].KeepDone != tt.keepT3 {
+				t.Errorf("keep done: t2 %q, t3 %q; want %q, %q", p.Tasks[1].KeepDone, p.Tasks[2].KeepDone, tt.keepT2, tt.keepT3)
+			}
+		})
+	}
+}
+
+// - Verify Ctrl+D at a re-run question writes nothing, and -yes asks nothing and keeps no task
+func Test_Unit_PlanMode_UpdateRerunsEndOfInputAndYes(t *testing.T) {
+	fx, planPath, before := newRerunFixture(t)
+	if err := runPlanModeWith(t, fx, ""); err != nil {
+		t.Fatalf("planMode: %v", err)
+	}
+	if after, _ := os.ReadFile(planPath); !bytes.Equal(after, before) {
+		t.Errorf("Ctrl+D changed the plan file:\n%s", after)
+	}
+
+	fx, planPath, _ = newRerunFixture(t)
+	fx.Session.Config.AssumeYes = true
+	if _, ok := errors.AsType[*ErrRunPlan](runPlanModeWith(t, fx, "")); !ok {
+		t.Fatalf("planMode with -yes: want *ErrRunPlan\n%s", fx.Out.String())
+	}
+	if out := fx.Out.String(); strings.Contains(out, "Run it again?") {
+		t.Errorf("-yes asked:\n%s", out)
+	}
+	if p := readPlanFile(t, planPath); strings.Contains(p.Markdown(), "keep done:") {
+		t.Errorf("-yes kept a task:\n%s", p.Markdown())
+	}
+}

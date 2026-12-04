@@ -175,7 +175,8 @@ func (t *UpdatePlan) CallTool(ctx context.Context, args json.RawMessage) (string
 //     assumptions are replaced (empty = none).
 //   - The operations' order is the new plan's task order. keep copies the current task exactly and clears its reason
 //     (a reason says why this version changed a task; it is not in the definition hash, so a done task stays
-//     unchanged). change and add build the task from its fields like propose_plan (toTask) and set the reason; remove
+//     unchanged); its "keep done:" line stays (the user's no to re-running it holds until the task changes). change and
+//     add build the task from its fields like propose_plan (toTask) and set the reason; remove
 //     records the reason and adds nothing.
 //   - Problems, all returned at once: every current task must be named exactly once by keep, change or remove; those
 //     must name a current task; add must use an ID the plan doesn't have and earlier runs didn't have, once; change,
