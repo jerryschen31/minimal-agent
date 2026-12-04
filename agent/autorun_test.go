@@ -129,13 +129,13 @@ func Test_Unit_TasksToRun(t *testing.T) {
 		hash[task.ID] = task.DefinitionHash()
 	}
 	st := state.PlanState{Tasks: map[string]state.TaskState{
-		"t1": {Status: state.TaskDone, DefHash: hash["t1"], Run: 2}, // unchanged → skip
-		"t2": {Status: state.TaskDone, DefHash: "sha256:old"},       // changed → run
-		"t3": {Status: state.TaskFailed, DefHash: hash["t3"]},       // failed → run
-		"t4": {Status: state.TaskInterrupted, DefHash: hash["t4"]},  // interrupted → run
-		"t5": {Status: state.TaskRunning},                           // cut off by a crash → run
-		"t9": {Status: state.TaskDone},                              // gone from the plan
-		"t8": {Status: state.TaskFailed},                            // gone from the plan
+		"t1": {Status: state.TaskDone, DefHash: hash["t1"], Run: 2, FinishOrder: 1}, // unchanged → skip
+		"t2": {Status: state.TaskDone, DefHash: "sha256:old"},                       // changed → run
+		"t3": {Status: state.TaskFailed, DefHash: hash["t3"]},                       // failed → run
+		"t4": {Status: state.TaskInterrupted, DefHash: hash["t4"]},                  // interrupted → run
+		"t5": {Status: state.TaskRunning},                                           // cut off by a crash → run
+		"t9": {Status: state.TaskDone},                                              // gone from the plan
+		"t8": {Status: state.TaskFailed},                                            // gone from the plan
 	}}
 	steps, removed := tasksToRun(p, st)
 	var order, skipped []string
@@ -153,6 +153,66 @@ func Test_Unit_TasksToRun(t *testing.T) {
 	}
 	if !slices.Equal(removed, []string{"t8", "t9"}) {
 		t.Errorf("removed = %v, want [t8 t9]", removed)
+	}
+}
+
+//   - Verify the re-run rule: done, unchanged tasks are skipped only up to the first task that runs (changed, new, not
+//     done, or done but finished before the task ahead of it); every task after that runs, with RerunAfter naming why
+func Test_Unit_TasksToRun_Rerun(t *testing.T) {
+	p, _, err := plan.Cleanup([]byte("# Plan: x\n\n## Tasks\n\n" +
+		"### t1: a\n\n### t2: b\n\n### t3: c\n\n### t4: d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := func(id string, order int) state.TaskState {
+		i := slices.IndexFunc(p.Tasks, func(task plan.Task) bool { return task.ID == id })
+		return state.TaskState{Status: state.TaskDone, DefHash: p.Tasks[i].DefinitionHash(), Run: 1, FinishOrder: order}
+	}
+	type want struct{ skipped, rerunAfter []string } // rerunAfter: one entry per task, "" when not set
+	tests := []struct {
+		name  string
+		tasks map[string]state.TaskState
+		want  want
+	}{
+		{"all done in order: all skipped",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2", "t3", "t4"}, []string{"", "", "", ""}}},
+		{"t2 changed: t3 and t4 run again although unchanged and not depending on it",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": {Status: state.TaskDone, DefHash: "sha256:old", FinishOrder: 2},
+				"t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"a re-run cut short: t2 finished after t3, so t3 (and t4) run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 5), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2"}, []string{"", "", "t2", "t3"}}},
+		{"t2 new (never ran): the tasks after it run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"t2 failed: the tasks after it run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": {Status: state.TaskFailed, FinishOrder: 2},
+				"t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"a removed task (t9) re-runs nothing",
+			map[string]state.TaskState{"t1": done("t1", 1), "t9": {Status: state.TaskDone, FinishOrder: 2},
+				"t2": done("t2", 3), "t3": done("t3", 4), "t4": done("t4", 5)},
+			want{[]string{"t1", "t2", "t3", "t4"}, []string{"", "", "", ""}}},
+		{"t3 not done yet: t1 and t2 skipped, t4 runs after it",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2"}, []string{"", "", "", "t3"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps, _ := tasksToRun(p, state.PlanState{Tasks: tt.tasks})
+			var skipped, after []string
+			for _, s := range steps {
+				if s.Skip {
+					skipped = append(skipped, s.Task.ID)
+				}
+				after = append(after, s.RerunAfter)
+			}
+			if !slices.Equal(skipped, tt.want.skipped) || !slices.Equal(after, tt.want.rerunAfter) {
+				t.Errorf("skipped = %v, rerunAfter = %q; want %v, %q", skipped, after, tt.want.skipped, tt.want.rerunAfter)
+			}
+		})
 	}
 }
 
@@ -208,8 +268,8 @@ func Test_Unit_AutoRun_RunsEveryTask(t *testing.T) {
 	checkNothingWritten(t, "plan.md")
 }
 
-//   - Verify a second run of the same plan skips every done task with no model call, and after a task's body is edited
-//     only that task runs (its dependents stay skipped: no cascade)
+//   - Verify a second run of the same plan skips every done task with no model call, and after t1's body is edited t1
+//     and every task after it run again (the re-run rule), each later one shown as "rerun … after t1"
 func Test_Unit_AutoRun_SkipsDoneTasks(t *testing.T) {
 	fx := newThreeTaskFixture(t)
 	if _, err := runAutoYes(t, fx); err != nil {
@@ -225,7 +285,8 @@ func Test_Unit_AutoRun_SkipsDoneTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = runAutoYes(t, fx)
-	if err != nil || !strings.Contains(out, "▶ t1: First") || !strings.Contains(out, "Finished: 1 done, 2 skipped.") {
+	if err != nil || !strings.Contains(out, "▶ t1: First") || !strings.Contains(out, "Finished: 3 done, 0 skipped.") ||
+		!strings.Contains(out, "rerun t2: Second (done in run 0001; runs again after t1)") {
 		t.Errorf("after editing t1: err %v:\n%s", err, out)
 	}
 }

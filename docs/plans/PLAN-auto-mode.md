@@ -131,7 +131,8 @@ never-sent tool calls; automatic resume at startup with a crash-loop limit.
 
 | Task in the plan file | Last run | Runner does |
 |---|---|---|
-| same `DefinitionHash` | done | skip |
+| same `DefinitionHash` | done | skip, unless a task before it runs or finished later (row below) |
+| same `DefinitionHash` | done | run again if a task before it in run order runs, or finished after it (added 2026-12-03, DECISIONS.md § Plan update) |
 | different hash | done | run again (it changed) |
 | new ID | — | run |
 | gone from the plan | done | nothing; listed in the report |

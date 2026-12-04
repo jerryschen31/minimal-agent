@@ -21,8 +21,10 @@ there and tells you about any small slips it fixed while reading (the file itsel
 
 1. Shows the plan's summary and asks `Run? [Y/n]` (`-y` answers yes).
 2. Takes the plan's lock (one run of a plan at a time) and reads its history: which tasks earlier runs finished.
-3. Runs the tasks in `depends` order. A task that is done and unchanged since is skipped; a new, changed, failed or
-   interrupted one runs.
+3. Runs the tasks in `depends` order. Done, unchanged tasks at the start of that order are skipped; from the first task
+   that has to run (new, changed, failed or interrupted), **every task after it runs too**, even a done, unchanged one
+   (shown as `rerun tN: … runs again after tM`). A done task also runs again if a task before it finished later (a
+   re-run that was cut short).
 4. For each task, a **worker** (the agent, starting from a fresh conversation) does the task. It is told the plan's
    objective, the task, and what the tasks it depends on reported. Then a **director** (a second conversation with the
    model) checks the result against the task's `done when`: it reads files and may run the commands you allowed, then

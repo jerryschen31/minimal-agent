@@ -1701,3 +1701,22 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
 - `PLAN-*.md` → `docs/plans/`; `ideas/` → `docs/ideas/`; references updated (see DECISIONS.md § 2026-11-20 — `PLAN-*.md` moved).
   `go build`, `go vet`, `go test -race ./...` pass.
 - The launchd ideas job now writes to `docs/ideas/` (see DECISIONS.md § 2026-11-20 — `PLAN-*.md` moved, "Update, same day").
+
+### 2026-12-03 — The plan as a lockfile: plan update designed, U0 (re-run rule) built
+
+- **Templates:** `config.template.json` (plan + auto: gpt-5-mini, `maxSteps` 20, 2M-token / 60-minute run limits;
+  leaves out `systemPrompt`, `builtinTools` and `askRules` so each mode keeps its own defaults) and
+  `config.auto.template.json` (auto only: adds `run_command` with `runCommands: ["go"]`, denies `go install` and
+  `go env -w`). Plan with the first; answer N to "Run now?" and run with the second. Not committed yet.
+- **Design** (DECISIONS.md § 2026-12-03, two entries): the objective is what you edit, the plan is a lockfile that plan
+  mode updates. Build order: U0 re-run rule → U1 change summary → U2 `update_plan` → U3 plan-mode wiring → E1
+  "Edit objective? [Y/n]" after "Run now? N" (Jerry's original request; it ends in a plan update, not a new plan).
+- **U0 built:** `state.TaskState.FinishOrder` (a counter over all `task_finished` events in `Rebuild`; no journal change);
+  `tasksToRun` skips done, unchanged tasks only up to the first task that runs and only while each finished after the
+  one before it; every later task runs (`taskStep.RerunAfter`, printed as `rerun tN: … runs again after tM`, its own
+  line rather than on the `▶` line so `runTask`'s signature is unchanged). Tests: `Test_Unit_Rebuild_FinishOrder`,
+  `Test_Unit_TasksToRun_Rerun` (7 cases); changed on purpose: `Test_Unit_TasksToRun` (t1 gets a `FinishOrder`) and
+  `Test_Unit_AutoRun_SkipsDoneTasks` (editing t1 now runs all 3 tasks, was 1). Mutation check: dropping the finish-order
+  test or the cascade each fails a test.
+- **Next:** U1, the change summary in `plan/` (`=`/`~`/`+`/`-` by ID and `DefinitionHash`, with each task's status from
+  the state, using `tasksToRun` for "skipped / runs again").

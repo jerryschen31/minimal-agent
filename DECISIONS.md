@@ -5312,3 +5312,44 @@ Jerry's line for this review: be reasonable on guardrails; don't overfix obscure
   old ones under `ideas/`; it was not rewritten). `CLAUDE.md` and `mvps/mvp3|4/README.md` now point at
   `docs/plans/PLAN-autonomous-mode.md` and `docs/plans/PLAN-orchestrator-*.md`; those four files are not in the tree
   (only in git history), so the links stay dangling until they are restored.
+
+### 2026-12-03 — The plan is a lockfile: you edit the objective, plan mode updates the plan
+
+Jerry, after asking for an "Edit objective?" question after "Run now? N" (plan mode) and then asking what the plan file
+is for if editing the objective rebuilds it. Builds on `§ 2026-11-19 (later) — The plan file is auto mode's input`
+("two files only pay off if updating the plan is easy"); that entry's step U was never built.
+
+- **The objective is the only file a person edits in the normal flow** (by hand, or in plan mode's chat). The plan is
+  like `package-lock.json`: derived, reviewed as a diff, committed, never synced by hand. Hand-editing the plan stays
+  possible as an escape hatch.
+- **A changed objective updates the plan instead of failing** (today: "Updating a plan comes in step 4"). The planner
+  gets the old and new objective, the current plan and which tasks are done; unchanged tasks are kept exactly, so a done
+  task keeps its definition hash and the next run skips it. The user reviews the changes (`~` changed, `+` added,
+  `-` removed) and accepts.
+- **Order:** the plan update is built first; the "Edit objective? [Y/n]" question after "Run now? N" comes after it and
+  ends in a plan update rather than a new plan. *Why:* rebuilding a plan from scratch gives new task IDs and wording, so
+  every task, finished or not, would run again, which takes away the point of the plan file.
+- **Rejected:** one file (the planner appending `## Tasks` to the objective; the 2026-11-07 design, reversed 2026-11-08:
+  the LLM would rewrite the user's file) and no plan file (planning in memory each run: no review, no skipping of done
+  tasks). *Downside of the chosen model:* still two files on disk, and the update is an LLM call: Go can stop a kept task
+  from changing, but only the user's review catches a change that went further than asked.
+
+### 2026-12-03 — Plan update: operations, a re-run rule by order, no update during a run
+
+Jerry, settling the plan-update design (entry above). Build order: U0 re-run rule, U1 change summary, U2 `update_plan`,
+U3 plan-mode wiring, E1 "Edit objective? [Y/n]" after "Run now? N". Claude builds each after Jerry has seen its shape.
+
+- **`update_plan` names every existing task once:** `keep tN` (Go copies the task byte for byte), `change tN` (new fields
+  + reason), `remove tN` (reason), `add` (fields + reason; Go gives the next ID, never reusing one). From
+  `PLAN-plan-apply.md`.
+- **`remove` takes the task out of the plan but undoes nothing:** files it made stay, and the next run lists it as no
+  longer in the plan. When its output should go, the planner adds a cleanup task (the update prompt says so). *Why:* Go
+  can't know what "undo" means for a task.
+- **Re-run rule (Jerry): the first task that has to run makes every task after it run again,** in run order (`tasksToRun`:
+  file order, a task after the tasks it depends on), even tasks that are unchanged and don't depend on it. A done,
+  unchanged task is skipped only if it **finished after every task before it**, so a cascade cut short (budget, Ctrl+C,
+  crash) still re-runs the rest next time. The rule lives in the runner, so a hand-edited plan gets it too, and plan
+  mode's summary shows the same result. Replaces "no cascade in v1". An added task counts like a changed one; a removed
+  task re-runs nothing. *Downside:* a small change to an early task re-runs everything after it (tokens and time); the
+  budgets bound it and the summary shows it before you accept.
+- **No plan update while a run of the plan holds its lock** (`Home.Lock`).

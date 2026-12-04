@@ -171,9 +171,10 @@ type runResult struct {
 
 // taskStep is one task in the order a run takes them (tasksToRun).
 type taskStep struct {
-	Task    plan.Task
-	Skip    bool // done in an earlier run with the same definition hash
-	DoneRun int  // Skip: the run that finished it
+	Task       plan.Task
+	Skip       bool   // done in an earlier run with the same definition hash, and after every task before it (tasksToRun)
+	DoneRun    int    // the run that last started or finished it (shown for Skip and RerunAfter)
+	RerunAfter string // a done, unchanged task that runs again: the earlier task that makes it run; "" otherwise
 }
 
 // openRun takes the plan's lock, loads its history and creates the run folder, with the manifest as the journal's
@@ -298,12 +299,21 @@ func hasPlanID(path, id string) bool {
 // Notes:
 //   - Order: each task after the tasks it depends on; among the tasks that are ready, file order. [agent] Picking "the
 //     first ready task in file order" each time is a topological sort that keeps the order you wrote where it can.
-//   - Skip: done in an earlier run and its definition hash is unchanged. Everything else runs: new, changed, failed,
-//     interrupted, or cut off by a crash (still "running" in a run that never ended).
-//   - A done task whose dependency runs again is still skipped (no cascade in v1; docs/plans/PLAN-auto-mode.md "Which tasks run").
+//   - Skip: done in an earlier run, its definition hash unchanged, and it finished after every task before it in this
+//     order (state.TaskState.FinishOrder). Everything else runs: new, changed, failed, interrupted, or cut off by a crash
+//     (still "running" in a run that never ended).
+//   - The first task that runs makes every task after it run too, even a done, unchanged one that doesn't depend on it
+//     (DECISIONS.md § 2026-12-03 — Plan update). [agent] So the done tasks are always a block at the start of the order,
+//     as a run that stops at its first unfinished task leaves them. The finish-order check catches a re-run that was cut
+//     short: if t3 and t4 ran again and the run stopped before t5, t5 finished before t4 did and runs again.
+//   - RerunAfter names, for a done, unchanged task that runs anyway, the task before it that runs (or that finished after
+//     it).
 //   - A cycle or an unknown dependency can't happen (CheckComplete refuses both); if one did, the rest keep file order.
 func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []string) {
 	placed := map[string]bool{}
+	last := 0  // FinishOrder of the last skipped task
+	from := "" // the first task that runs; every task after it runs too
+	prev := "" // the task before this one in the order
 	remaining := slices.Clone(p.Tasks)
 	for len(remaining) > 0 {
 		i := slices.IndexFunc(remaining, func(t plan.Task) bool {
@@ -316,8 +326,20 @@ func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []st
 		remaining = slices.Delete(remaining, i, i+1)
 		placed[t.ID] = true
 		ts, seen := st.Tasks[t.ID]
-		skip := seen && ts.Status == state.TaskDone && ts.DefHash == t.DefinitionHash()
-		steps = append(steps, taskStep{Task: t, Skip: skip, DoneRun: ts.Run})
+		current := seen && ts.Status == state.TaskDone && ts.DefHash == t.DefinitionHash()
+		step := taskStep{Task: t, DoneRun: ts.Run}
+		switch {
+		case from == "" && current && ts.FinishOrder > last:
+			step.Skip, last = true, ts.FinishOrder
+		case from == "" && current: // done and unchanged, but the task before it finished later
+			from, step.RerunAfter = t.ID, prev
+		case from == "":
+			from = t.ID
+		case current:
+			step.RerunAfter = from
+		}
+		steps = append(steps, step)
+		prev = t.ID
 	}
 	inPlan := map[string]bool{}
 	for _, t := range p.Tasks {
@@ -372,6 +394,9 @@ func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gat
 			fmt.Fprintf(w, "  skip %s: %s (done in run %04d, unchanged)\n", t.ID, t.Title, s.DoneRun)
 			res.skipped++
 			continue
+		}
+		if s.RerunAfter != "" {
+			fmt.Fprintf(w, "  rerun %s: %s (done in run %04d; runs again after %s)\n", t.ID, t.Title, s.DoneRun, s.RerunAfter)
 		}
 		// the run's budget is used up: this task never starts, so it counts as not started (stop at i, not i+1), and its
 		// gate is not asked
