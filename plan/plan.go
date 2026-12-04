@@ -28,7 +28,8 @@ const (
 )
 
 // EffectsExternal is the one value of a task's "effects:" line: the task acts outside the workdir (a trade, an email,
-// a submission), so it can't be checked for drift, is never re-run automatically, and its actions get idempotency keys.
+// a submission), so it can't be checked for drift, never runs again without a person's yes once it is done (plan mode's
+// re-run question, auto mode's runPlan), and its actions get idempotency keys.
 const EffectsExternal = "external"
 
 // Plan is a cleaned-up plan file: the tasks the planner and Go made from an objective file.
@@ -53,6 +54,7 @@ type Task struct {
 	Title    string   // the heading text after "tN: "
 	Depends  []string // "depends: t1, t2"; nil if none
 	Reason   string   // "reason:" — why this plan version added or changed the task; "" otherwise
+	KeepDone string   // "keep done:" — the user chose not to re-run this done task when an earlier one changed; "" otherwise
 	Effects  string   // "effects:" — EffectsExternal or ""
 	Gate     string   // "gate:" — why the task must ask before running; "" = no gate
 	Needs    string   // "needs:" — the capabilities it needs, free text (tool-agnostic)
@@ -98,14 +100,15 @@ func (t Task) External() bool {
 	return t.Effects == EffectsExternal
 }
 
-// DefinitionHash returns "sha256:<hex>" of t as Markdown writes it, without its reason line.
+// DefinitionHash returns "sha256:<hex>" of t as Markdown writes it, without its reason and keep done lines.
 //
 // Notes:
-//   - Reason is left out: a new reason alone is not a change. Every other field, the title, the ID and the body count.
+//   - Reason and KeepDone are left out: they say why this version has the task, not what it does, so a new one alone
+//     is not a change. Every other field, the title, the ID and the body count.
 //   - Hashes the standard form, so a change Cleanup tidies away (spacing, "Depends:T1") is not a change.
 //   - State stores it per task; a different hash on the next plan means the task changed.
 func (t Task) DefinitionHash() string {
-	t.Reason = ""
+	t.Reason, t.KeepDone = "", ""
 	sum := sha256.Sum256([]byte(taskBlock(t)))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }

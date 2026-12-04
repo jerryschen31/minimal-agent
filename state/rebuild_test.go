@@ -230,3 +230,31 @@ func Test_Unit_Usage_Add_KeepsUnreportedCalls(t *testing.T) {
 		t.Errorf("a + b = %+v, want 11 tokens, reported, 3 unreported calls", got)
 	}
 }
+
+//   - Verify FinishOrder counts task_finished events over all runs in order: a task finished again in a later run gets
+//     the later number, a failed finish counts, and a task that only started (or never ran) has 0
+func Test_Unit_Rebuild_FinishOrder(t *testing.T) {
+	run1 := RunEvents{Run: Run{Number: 1}, Events: []Event{
+		ev(1, EventManifest, "", Manifest{PlanPath: "/p"}),
+		ev(2, EventTaskStarted, "t1", TaskStarted{Attempt: 1}),
+		ev(3, EventTaskFinished, "t1", TaskFinished{Status: TaskDone}),
+		ev(4, EventTaskStarted, "t2", TaskStarted{Attempt: 1}),
+		ev(5, EventTaskFinished, "t2", TaskFinished{Status: TaskFailed}),
+		ev(6, EventRunEnded, "", RunEnded{Reason: StopTaskFailed}),
+	}}
+	run2 := RunEvents{Run: Run{Number: 2}, Events: []Event{ // Seq starts again at 1: the order must not come from it
+		ev(1, EventManifest, "", Manifest{PlanPath: "/p"}),
+		ev(2, EventTaskStarted, "t2", TaskStarted{Attempt: 2}),
+		ev(3, EventTaskFinished, "t2", TaskFinished{Status: TaskDone}),
+		ev(4, EventTaskStarted, "t3", TaskStarted{Attempt: 1}),
+	}}
+	s, err := Rebuild([]RunEvents{run1, run2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{"t1": 1, "t2": 3, "t3": 0, "t4": 0} {
+		if got := s.Tasks[id].FinishOrder; got != want {
+			t.Errorf("%s FinishOrder = %d, want %d", id, got, want)
+		}
+	}
+}

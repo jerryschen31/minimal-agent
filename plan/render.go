@@ -98,50 +98,82 @@ func taskBlock(t Task) string {
 	return s
 }
 
+// Markdown returns t as its plan file writes it: the "### tN: title" heading, its field lines (reason included), then
+// the body, ending in "\n".
+//
+// Notes:
+//   - Plan mode shows a plan update's changed and added tasks this way.
+func (t Task) Markdown() string {
+	return taskBlock(t) + "\n"
+}
+
 // Summary returns what plan mode shows before asking to accept p: a header line, one line per task, then the
 // assumptions.
 //
 // Notes:
-//   - This is the first-plan form, where every task is new ("+"). Plan updates (docs/plans/PLAN-plan-apply.md step 4) add the
-//     "~ ↻ - ?" markers.
+//   - This is the first-plan form, where every task is new ("+"). A plan update is shown by UpdateSummary instead.
 //   - Layout: a header ("Plan 1 (<title>): 4 to add"), then one line per task ("  + t2  Count words  (after t1)"),
 //     IDs padded to the same width. "(after …)" lists the task's depends, " [external]" marks effects: external and
 //     " [gate]" a task with a gate. Then "Assumptions:" with each line indented two spaces, if there are any.
 //   - Plan version 0 (not set) leaves the number out; an empty title leaves out the parentheses. Ends with "\n".
 func Summary(p Plan) string {
 	var b strings.Builder
-	b.WriteString("Plan")
-	if p.Version != 0 {
-		b.WriteString(" " + strconv.Itoa(p.Version))
-	}
-	if p.Title != "" {
-		b.WriteString(" (" + p.Title + ")")
-	}
-	fmt.Fprintf(&b, ": %d to add\n", len(p.Tasks))
+	fmt.Fprintf(&b, "%s: %d to add\n", planHeading(p), len(p.Tasks))
 
 	width := 0
 	for _, t := range p.Tasks {
 		width = max(width, len(t.ID))
 	}
 	for _, t := range p.Tasks {
-		fmt.Fprintf(&b, "  + %-*s  %s", width, t.ID, t.Title)
-		if len(t.Depends) > 0 {
-			b.WriteString("  (after " + strings.Join(t.Depends, ", ") + ")")
-		}
-		if t.External() {
-			b.WriteString(" [external]")
-		}
-		if t.Gate != "" {
-			b.WriteString(" [gate]")
-		}
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "  + %-*s  %s\n", width, t.ID, taskLabel(t))
 	}
-
-	if p.Assumptions != "" {
-		b.WriteString("Assumptions:\n")
-		for line := range strings.SplitSeq(strings.TrimRight(p.Assumptions, "\n"), "\n") { // a trailing newline adds no blank line
-			b.WriteString("  " + line + "\n")
-		}
-	}
+	writeAssumptions(&b, p)
 	return b.String()
+}
+
+// taskLabel returns how a summary line names t: its title, then "  (after …)" for its depends, " [external]" and
+// " [gate]".
+//
+// Notes: none.
+func taskLabel(t Task) string {
+	label := t.Title
+	if len(t.Depends) > 0 {
+		label += "  (after " + strings.Join(t.Depends, ", ") + ")"
+	}
+	if t.External() {
+		label += " [external]"
+	}
+	if t.Gate != "" {
+		label += " [gate]"
+	}
+	return label
+}
+
+// writeAssumptions writes "Assumptions:" and p's assumptions, each line indented two spaces, if p has any.
+//
+// Notes:
+//   - A trailing newline in Assumptions adds no blank line.
+func writeAssumptions(b *strings.Builder, p Plan) {
+	if p.Assumptions == "" {
+		return
+	}
+	b.WriteString("Assumptions:\n")
+	for line := range strings.SplitSeq(strings.TrimRight(p.Assumptions, "\n"), "\n") {
+		b.WriteString("  " + line + "\n")
+	}
+}
+
+// planHeading returns the start of a summary's header: "Plan", the version if set, and the title in parentheses if
+// there is one.
+//
+// Notes: none.
+func planHeading(p Plan) string {
+	h := "Plan"
+	if p.Version != 0 {
+		h += " " + strconv.Itoa(p.Version)
+	}
+	if p.Title != "" {
+		h += " (" + p.Title + ")"
+	}
+	return h
 }

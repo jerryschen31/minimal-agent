@@ -28,6 +28,7 @@ minimal-agent/
 │   ├── meter.go
 │   ├── output.go
 │   ├── planmode.go
+│   ├── planupdate.go
 │   ├── react.go
 │   ├── session.go
 │   ├── director/
@@ -39,7 +40,8 @@ minimal-agent/
 │       ├── present.go
 │       ├── prompt.go
 │       ├── propose.go
-│       └── update.go
+│       ├── update.go
+│       └── updateplan.go
 ├── cmd/
 │   └── codemap/
 │       ├── doc.go
@@ -81,6 +83,7 @@ minimal-agent/
 │   └── parse.go
 ├── plan/
 │   ├── cleanup.go
+│   ├── diff.go
 │   ├── doc.go
 │   ├── objective.go
 │   ├── plan.go
@@ -226,6 +229,7 @@ autorun.go
   func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []string)
   func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gates promptReader) runResult
   func askGate(ctx context.Context, ar *autoRun, t plan.Task, gates promptReader, w io.Writer) (state.StopReason, error)
+  func askRerunExternal(ctx context.Context, ar *autoRun, s taskStep, gates promptReader, w io.Writer) (bool, state.StopReason, error)
   func runTask(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, t plan.Task, deps map[string]string, crash string) (string, state.StopReason, error)
   func finishFailed(ar *autoRun, t plan.Task, summary, verdict string, used state.Usage, err error) error
   func (ar *autoRun) end(cs *ChatSession, res runResult, traceDir, traceRunID string, w io.Writer) error
@@ -313,7 +317,8 @@ planmode.go
   func planMode(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader) error
   func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
   func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, fromFlag bool) error
-  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession) (plan.Plan, error)
+  func newPlanJob(cs *ChatSession, pd *planModeDetails) plannerJob
+  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, job plannerJob) (plan.Plan, error)
   func plannerNoPlanError(lastReply string, reminded int, replan string) error
   func planPathFor(planFlag, objectivePath string) string
   func replanCommand(cs *ChatSession, pd *planModeDetails) string
@@ -331,7 +336,18 @@ planmode.go
   func writeFileAtomic(path string, data []byte) error
   func isYes(answer string, def bool) bool
   func (e *ErrRunPlan) Error() string
-  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
+  func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error
+  func runCommand(planPath string) string
+  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error)
+
+planupdate.go
+  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
+  func taskStatusWord(s state.TaskStatus) string
+  func startPlanUpdate(cs *ChatSession, path string, old plan.Plan) (*planUpdate, error)
+  func (u *planUpdate) release()
+  func (u *planUpdate) job(cs *ChatSession, pd *planModeDetails) (plannerJob, *planner.UpdatePlan)
+  func changedTasks(old, p plan.Plan) string
+  func askReruns(ctx context.Context, cs *ChatSession, reader promptReader, p plan.Plan, st state.PlanState) (plan.Plan, error)
 
 react.go
   func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)
@@ -378,14 +394,17 @@ present.go
   func (t *PresentObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
 
 prompt.go
+  func UpdateMessage(objectivePath string, o objective.Objective, current plan.Plan, status map[string]string, nextID string) string
   func PlanMessage(objectivePath string, o objective.Objective) string
   func RevisionNote(p plan.Plan, change string) string
+  func EditNote(objectivePath string, o objective.Objective, planPath string, p plan.Plan) string
 
 propose.go
   func NewProposePlan(objectivePath string, o objective.Objective, maxTasks int) *ProposePlan
   func (t *ProposePlan) GetToolDefinition() model.ToolDef
   func (t *ProposePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
   func (prop proposal) toPlan(objectivePath string, o objective.Objective) (plan.Plan, error)
+  func (pt proposedTask) toTask(n int) (plan.Task, []error)
   func standardID(id string) string
   func readBack(p plan.Plan) (plan.Plan, error)
 
@@ -393,6 +412,14 @@ update.go
   func NewUpdateObjective(draft *objective.Objective) *UpdateObjective
   func (t *UpdateObjective) GetToolDefinition() model.ToolDef
   func (t *UpdateObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+
+updateplan.go
+  func NewUpdatePlan(old plan.Plan, o objective.Objective, maxTasks int, history []string) *UpdatePlan
+  func (t *UpdatePlan) NextID() string
+  func idNumber(id string) (int, bool)
+  func (t *UpdatePlan) GetToolDefinition() model.ToolDef
+  func (t *UpdatePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+  func (t *UpdatePlan) toUpdatedPlan(ua updateArgs) (plan.Plan, map[string]string, error)
 ```
 
 ## cmd/codemap (package main)
@@ -667,6 +694,10 @@ cleanup.go
   func NormalizeTaskID(s string) (string, bool)
   func tidyBody(lines []line) (string, []Fix)
 
+diff.go
+  func Diff(old, new Plan) []Change
+  func UpdateSummary(p Plan, changes []Change, note func(Change) TaskNote) string
+
 objective.go
   func ObjectiveSection(objectiveMarkdown string) string
 
@@ -688,7 +719,11 @@ render.go
   func (p Plan) Body() string
   func sectionBlock(heading, body string) string
   func taskBlock(t Task) string
+  func (t Task) Markdown() string
   func Summary(p Plan) string
+  func taskLabel(t Task) string
+  func writeAssumptions(b *strings.Builder, p Plan)
+  func planHeading(p Plan) string
 ```
 
 ## state (package state)
