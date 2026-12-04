@@ -24,7 +24,8 @@ there and tells you about any small slips it fixed while reading (the file itsel
 3. Runs the tasks in `depends` order. Done, unchanged tasks at the start of that order are skipped; from the first task
    that has to run (new, changed, failed or interrupted), **every task after it runs too**, even a done, unchanged one
    (shown as `rerun tN: … runs again after tM`). A done task also runs again if a task before it finished later (a
-   re-run that was cut short).
+   re-run that was cut short). To change what a plan does, edit its objective and run plan mode again: it updates the
+   plan and shows what the next run will skip and run ([the plan file](plan-format.md#changing-the-objective-the-plan-is-updated)).
 4. For each task, a **worker** (the agent, starting from a fresh conversation) does the task. It is told the plan's
    objective, the task, and what the tasks it depends on reported. Then a **director** (a second conversation with the
    model) checks the result against the task's `done when`: it reads files and may run the commands you allowed, then

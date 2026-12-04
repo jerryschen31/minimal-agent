@@ -5,9 +5,9 @@ objective. The planner LLM proposes the tasks, Go checks them and writes the fil
 auto mode's whole input** (like Terraform's saved plan): a run never reads the objective file. You may read a plan,
 commit it, tweak it by hand (small mistakes are fixed for you and reported), or write one from scratch, under any name.
 
-> **Status:** the reader and writer (package `plan/`), plan mode (which makes a first plan) and auto mode (which runs
-> it: `-mode auto -plan <file>`, one task at a time, a worker and a director per task; see [auto mode](auto-mode.md))
-> plan. Autonomous mode and plan updates are not built yet. Design: [`plans/PLAN-auto-mode.md`](plans/PLAN-auto-mode.md).
+> **Status:** the reader and writer (package `plan/`), plan mode (which makes a first plan, and updates it when the
+> objective changes) and auto mode (which runs it: `-mode auto -plan <file>`, one task at a time, a worker and a
+> director per task; see [auto mode](auto-mode.md)) are built. Design: [`plans/PLAN-auto-mode.md`](plans/PLAN-auto-mode.md).
 
 ## How a plan is made
 
@@ -33,8 +33,43 @@ Accept this plan? [Y/n]:
 **y** writes the plan: to `-plan <file>` if given, else `<objective>.plan.md` next to the objective. A `-plan` file
 that exists and isn't a plan (your notes, say) is replaced only if you answer yes to `Replace it? [y/N]`. **n** offers to revise: you say what should change, the
 change goes into the objective (in the same chat), and after `/save` the plan is made again. `-yes` accepts without
-asking. Running plan mode again on an objective whose plan is up to date just shows the summary; after you edit the
-objective, the plan is stale (updating it is not built yet: delete the plan file to plan from scratch).
+asking. Running plan mode again on an objective whose plan is up to date just shows the summary.
+
+## Changing the objective: the plan is updated
+
+**Edit the objective, not the plan.** The plan works like a lockfile (`package-lock.json`): plan mode keeps it in step
+with the objective, and you review what changed. Run plan mode again on the edited objective:
+
+```
+Updating the plan objective.plan.md for the changed objective ...
+
+### t3: Write game.js: movement, food, scoring, pause key
+reason: the objective now asks for a pause key (P)
+...
+
+Plan 2 (Nibbles): 1 changed, 1 added, 4 kept
+  = t1  Create index.html             done, skipped
+  ~ t3  Write game.js  (after t1)     done, runs again (changed)
+        why: the objective now asks for a pause key (P)
+  = t4  Test gameplay  (after t3)     done, runs again after t3
+  + t6  Add a high-score table        new
+        why: the objective asks for a top-5 list
+Next run: 2 skipped, 4 run.
+Accept this update? [Y/n]:
+```
+
+- The planner keeps (`=`), changes (`~`), adds (`+`) or removes (`-`) tasks. A kept task is copied exactly, so if it was
+  done it stays done. Changed and added tasks are shown in full above the summary.
+- **What the next run does** is shown on the right. A run skips done tasks only up to the first task that is changed,
+  added or not done; every task after it runs again. Changes near the end of the plan cost less.
+- **Removing a task undoes nothing:** files it made stay. If they should go, say so in the objective and the planner
+  adds a task that removes them.
+- The plan keeps its `plan_id` and gets the next `plan_version`, so its run history stays with it. While a run of the
+  plan is going, it can't be updated (plan mode says so).
+- **n** works as for a new plan: say what to change, `/save`, and the update is made again.
+- Plan mode reads the run history from `stateDir` (default `~/.minagent`): use the same `stateDir` in plan mode as in
+  auto mode, or the update won't know what is done.
+- To start from scratch instead, delete the plan file (its run history is then left behind).
 
 Example: [`examples/objective-example.plan.md`](../examples/objective-example.plan.md), made from
 [`examples/objective-example.md`](../examples/objective-example.md). By default a plan sits next to its objective, named

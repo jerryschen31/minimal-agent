@@ -165,7 +165,8 @@
 //	  func planMode(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader) error
 //	  func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //	  func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, fromFlag bool) error
-//	  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession) (plan.Plan, error)
+//	  func newPlanJob(cs *ChatSession, pd *planModeDetails) plannerJob
+//	  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, job plannerJob) (plan.Plan, error)
 //	  func plannerNoPlanError(lastReply string, reminded int, replan string) error
 //	  func planPathFor(planFlag, objectivePath string) string
 //	  func replanCommand(cs *ChatSession, pd *planModeDetails) string
@@ -188,6 +189,10 @@
 //	planupdate.go
 //	  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
 //	  func taskStatusWord(s state.TaskStatus) string
+//	  func startPlanUpdate(cs *ChatSession, path string, old plan.Plan) (*planUpdate, error)
+//	  func (u *planUpdate) release()
+//	  func (u *planUpdate) job(cs *ChatSession, pd *planModeDetails) (plannerJob, *planner.UpdatePlan)
+//	  func changedTasks(old, p plan.Plan) string
 //
 //	react.go
 //	  func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)

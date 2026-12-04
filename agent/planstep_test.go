@@ -310,22 +310,6 @@ func Test_Unit_PlanMode_ObjectiveFlag_UpToDatePlan(t *testing.T) {
 	}
 }
 
-// - Verify -objective with a stale plan is an error mentioning step 4 and delete, with no model call and the plan unchanged
-func Test_Unit_PlanMode_ObjectiveFlag_StalePlan(t *testing.T) {
-	fx, _, path := newFlagPlanFixture(t, countObjective)
-	before := writePlanFor(t, path, objective.Objective{ObjText: "Count lines."}, validPlanArgs)
-	err := runPlanModeWith(t, fx, "")
-	if err == nil || !strings.Contains(err.Error(), "step 4") || !strings.Contains(err.Error(), "delete") {
-		t.Errorf("err = %v, want a stale-plan error mentioning step 4 and delete", err)
-	}
-	if len(fx.Provider.Calls) != 0 {
-		t.Errorf("expected no model call, got %d", len(fx.Provider.Calls))
-	}
-	if after, _ := os.ReadFile(plan.PathFor(path)); !bytes.Equal(after, before) {
-		t.Error("the stale plan file changed")
-	}
-}
-
 // - Verify -objective with a plan file that can't be read back (empty, or a directory) is an error naming the plan file
 func Test_Unit_PlanMode_ObjectiveFlag_BadPlanFile(t *testing.T) {
 	for name, create := range map[string]func(path string) error{

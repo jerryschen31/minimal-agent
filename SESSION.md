@@ -1740,3 +1740,14 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   `readBack` now accepts the `##` sections the plan already has. Tests: `updateplan_test.go` (7), 2 in `prompt_test.go`;
   propose tests unchanged. Nothing calls `update_plan` until U3.
   **Next:** U3, plan-mode wiring (stale plan → lock check → load state → update run → `updateSummary` → accept → write).
+- **U3 built** (same day): plan mode updates a stale plan instead of failing. `runPlanner(ctx, interrupts, cs, job)`
+  takes a `plannerJob` (tool, prompt, first message, reminder, accepted, label); `newPlanJob` (propose_plan) and
+  `planUpdate.job` (update_plan) build one. `agent/planupdate.go`: `startPlanUpdate` (ResolveStateDir → OpenHome →
+  NewPlanRef → Lock → Load, like `openRun`; a held lock is an error, nothing written), `release` (idempotent; called
+  before "Run now?" and deferred), `changedTasks` (changed/added tasks in full via the new `plan.Task.Markdown`).
+  `planStep`: the stale branch starts the update and the accept loop picks the job; "Accept this update? [Y/n]",
+  "Wrote … (version N, M tasks)". Tests: `Test_Unit_PlanMode_UpdatesStalePlan`, `_UpdateUsesHistory`,
+  `_UpdateRefusedDuringRun`, `_UpdateDeclined`, `_UpdateReminder`, `_UpdateYes`; **removed on purpose:**
+  `Test_Unit_PlanMode_ObjectiveFlag_StalePlan` (it expected the old "step 4" error; replaced by `_UpdatesStalePlan`).
+  Docs: `plan-format.md` (new section "Changing the objective"), `auto-mode.md`, `CLAUDE.md`, `PLAN-auto-mode.md`.
+  **Not tried yet with a real model.** **Next:** E1, "Edit objective? [Y/n]" after "Run now? N", ending in this update.

@@ -1,9 +1,17 @@
 package agent
 
 import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jerryschen31/minimal-agent/agent/planner"
+	"github.com/jerryschen31/minimal-agent/model"
+	"github.com/jerryschen31/minimal-agent/model/modeltest"
+	"github.com/jerryschen31/minimal-agent/objective"
 	"github.com/jerryschen31/minimal-agent/plan"
 	"github.com/jerryschen31/minimal-agent/state"
 )
@@ -102,5 +110,244 @@ func Test_Unit_UpdateSummary_OtherStatuses(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("updateSummary lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// ---- plan mode: updating a stale plan ----
+
+// oldObjective is what the stale plan in these tests was made from; the fixture's objective is countObjective.
+var oldObjective = objective.Objective{ObjText: "Count lines."}
+
+// updateArgsFor returns update_plan arguments that keep t1, change t2 and add a task with ID addID.
+func updateArgsFor(addID string) string {
+	return `{"operations":[{"op":"keep","id":"t1"},` +
+		`{"op":"change","id":"t2","reason":"test word counts","task":{"title":"Test word counts","depends":["t1"],` +
+		`"needs":"run go test","done_when":"go test passes","body":"Run go test on three sample files."}},` +
+		`{"op":"add","id":"` + addID + `","reason":"the objective asks for a file","task":{"title":"Read a file",` +
+		`"depends":["t1"],"needs":"write files in the working directory","done_when":"wc reads a file","body":"Add a file argument."}}]}`
+}
+
+// newStaleFixture returns a plan-mode fixture whose objective (countObjective) changed since its plan was made, with a
+// temporary state folder; it returns the objective's path, the plan's path, and the plan file's bytes.
+func newStaleFixture(t *testing.T) (*chatSessionFixture, string, string, []byte) {
+	t.Helper()
+	fx, _, path := newFlagPlanFixture(t, countObjective)
+	fx.Session.Config.StateDir = filepath.Join(t.TempDir(), "state")
+	before := writePlanFor(t, path, oldObjective, validPlanArgs)
+	return fx, path, plan.PathFor(path), before
+}
+
+// writeRunHistory records one finished run of the plan at planPath in stateDir in which the tasks done finished, in
+// that order; an ID not in the plan is recorded with a made-up hash (a task of an older version).
+func writeRunHistory(t *testing.T, stateDir, planPath string, done ...string) {
+	t.Helper()
+	p := readPlanFile(t, planPath)
+	home, err := state.OpenHome(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := state.NewPlanRef(p.PlanID, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(planPath)
+	j, _, err := home.NewRun(state.Manifest{PlanID: p.PlanID, PlanPath: ref.Path}, data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	for _, id := range done {
+		hash := "sha256:older-version"
+		for _, task := range p.Tasks {
+			if task.ID == id {
+				hash = task.DefinitionHash()
+			}
+		}
+		if err := j.Append(state.EventTaskStarted, id, state.TaskStarted{Attempt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Append(state.EventTaskFinished, id, state.TaskFinished{Status: state.TaskDone, DefHash: hash}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := j.Append(state.EventRunEnded, "", state.RunEnded{Reason: state.StopDone}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lockPlan takes the lock of the plan at planPath in stateDir, as a run would; it returns the unlock function, or the
+// error when the lock is held.
+func lockPlan(t *testing.T, stateDir, planPath string) (func() error, error) {
+	t.Helper()
+	home, err := state.OpenHome(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := state.NewPlanRef(readPlanFile(t, planPath).PlanID, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home.Lock(ref)
+}
+
+//   - Verify a stale plan with no history is updated: the planner gets UpdatePrompt and UpdateMessage (first new ID t3),
+//     the changed and added tasks are shown in full, then the summary and "Accept this update?"; accepting writes the
+//     plan with the same plan_id, version 2, t1 byte for byte, then asks "Run now?"; the lock is free afterwards
+func Test_Unit_PlanMode_UpdatesStalePlan(t *testing.T) {
+	fx, _, planPath, before := newStaleFixture(t)
+	old := readPlanFile(t, planPath)
+	fx.Provider.Script = []model.ChatMessage{modeltest.AssistantToolCall("u1", "update_plan", updateArgsFor("t3"))}
+	if err := runPlanModeWith(t, fx, "y\nn\n"); err != nil {
+		t.Fatalf("planMode: %v\n%s", err, fx.Out.String())
+	}
+	if len(fx.Provider.Calls) != 1 {
+		t.Fatalf("model calls = %d, want 1", len(fx.Provider.Calls))
+	}
+	call := fx.Provider.Calls[0]
+	if call[0].Content != planner.UpdatePrompt || len(call) != 2 || !strings.Contains(call[1].Content, "New tasks start at t3.") ||
+		!strings.Contains(call[1].Content, "- t1: not run") {
+		t.Errorf("planner request = %d messages, first message:\n%s", len(call), call[len(call)-1].Content)
+	}
+	p := readPlanFile(t, planPath)
+	if p.PlanID != old.PlanID || p.Version != 2 || len(p.Tasks) != 3 || p.Tasks[0].Markdown() != old.Tasks[0].Markdown() ||
+		p.ObjectiveHash != countObjective.Hash() {
+		t.Errorf("updated plan: id %q (was %q), version %d, %d tasks, t1 same %v", p.PlanID, old.PlanID, p.Version,
+			len(p.Tasks), p.Tasks[0].Markdown() == old.Tasks[0].Markdown())
+	}
+	if bytes.Equal(before, []byte(p.Markdown())) {
+		t.Error("the plan file did not change")
+	}
+	out := fx.Out.String()
+	for _, want := range []string{
+		"Updating the plan " + planPath + " for the changed objective ...",
+		"### t2: Test word counts\ndepends: t1\nreason: test word counts",
+		"### t3: Read a file",
+		"Plan 2 (Word counter): 1 changed, 1 added, 1 kept",
+		"Accept this update? [Y/n]: ",
+		"Wrote " + planPath + " (version 2, 3 tasks).",
+		"Run now? [y/N]: ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "### t1: Write wc.go") {
+		t.Errorf("the kept task t1 was shown in full:\n%s", out)
+	}
+	if unlock, err := lockPlan(t, fx.Session.Config.StateDir, planPath); err != nil {
+		t.Errorf("the plan's lock is still held: %v", err)
+	} else {
+		unlock()
+	}
+}
+
+//   - Verify the run history is used: the first message says t1 and t2 are done, update_plan refuses an ID an earlier
+//     run had (t5, a task of an older version) and the planner's second call (t6) passes; the summary says t1 is
+//     skipped, changed t2 runs again, and counts the next run
+func Test_Unit_PlanMode_UpdateUsesHistory(t *testing.T) {
+	fx, _, planPath, _ := newStaleFixture(t)
+	writeRunHistory(t, fx.Session.Config.StateDir, planPath, "t5", "t1", "t2")
+	fx.Provider.Script = []model.ChatMessage{
+		modeltest.AssistantToolCall("u1", "update_plan", updateArgsFor("t5")),
+		modeltest.AssistantToolCall("u2", "update_plan", updateArgsFor("t6")),
+	}
+	if err := runPlanModeWith(t, fx, "y\nn\n"); err != nil {
+		t.Fatalf("planMode: %v\n%s", err, fx.Out.String())
+	}
+	first := fx.Provider.Calls[0][1].Content
+	if !strings.Contains(first, "- t1: done\n- t2: done") || !strings.Contains(first, "New tasks start at t6.") {
+		t.Errorf("first message lacks t1's status or the next ID:\n%s", first)
+	}
+	second := fx.Provider.Calls[1]
+	if last := second[len(second)-1]; !strings.Contains(last.Content, "t5 is already used") {
+		t.Errorf("the planner was not told t5 is used: %q", last.Content)
+	}
+	out := fx.Out.String()
+	for _, want := range []string{"done, skipped", "done, runs again (changed)", "Next run: 1 skipped, 2 run."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if ids := readPlanFile(t, planPath).Tasks; len(ids) != 3 || ids[2].ID != "t6" {
+		t.Errorf("tasks = %+v, want t1 t2 t6", ids)
+	}
+}
+
+//   - Verify a plan whose lock a run holds is not updated: an error saying a run is in progress, no model call, the
+//     plan file unchanged
+func Test_Unit_PlanMode_UpdateRefusedDuringRun(t *testing.T) {
+	fx, _, planPath, before := newStaleFixture(t)
+	unlock, err := lockPlan(t, fx.Session.Config.StateDir, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	err = runPlanModeWith(t, fx, "")
+	if err == nil || !strings.Contains(err.Error(), "in progress") || !strings.Contains(err.Error(), "can't be updated while it runs") {
+		t.Errorf("err = %v, want a run-in-progress error", err)
+	}
+	if len(fx.Provider.Calls) != 0 {
+		t.Errorf("model calls = %d, want none", len(fx.Provider.Calls))
+	}
+	if after, _ := os.ReadFile(planPath); !bytes.Equal(after, before) {
+		t.Error("the plan file changed")
+	}
+}
+
+//   - Verify declining an update (no to accept, no to chat) leaves the plan unchanged, says how to plan again, and
+//     releases the lock
+func Test_Unit_PlanMode_UpdateDeclined(t *testing.T) {
+	fx, path, planPath, before := newStaleFixture(t)
+	fx.Provider.Script = []model.ChatMessage{modeltest.AssistantToolCall("u1", "update_plan", updateArgsFor("t3"))}
+	if err := runPlanModeWith(t, fx, "n\nn\n"); err != nil {
+		t.Fatalf("planMode: %v", err)
+	}
+	if after, _ := os.ReadFile(planPath); !bytes.Equal(after, before) {
+		t.Error("the plan file changed")
+	}
+	if !strings.Contains(fx.Out.String(), noPlanLine(path)) {
+		t.Errorf("output lacks %q:\n%s", noPlanLine(path), fx.Out.String())
+	}
+	if unlock, err := lockPlan(t, fx.Session.Config.StateDir, planPath); err != nil {
+		t.Errorf("the plan's lock is still held: %v", err)
+	} else {
+		unlock()
+	}
+}
+
+//   - Verify a planner that answers with text is reminded with UpdateReminder, and still no update_plan call after the
+//     reminders is an error; the plan is unchanged
+func Test_Unit_PlanMode_UpdateReminder(t *testing.T) {
+	fx, _, planPath, before := newStaleFixture(t)
+	fx.Provider.Script = []model.ChatMessage{
+		modeltest.AssistantText("I will update it."), modeltest.AssistantText("Updating now."), modeltest.AssistantText("Done."),
+	}
+	err := runPlanModeWith(t, fx, "")
+	if err == nil || !strings.Contains(err.Error(), "Done.") {
+		t.Errorf("err = %v, want the no-plan error showing the last reply", err)
+	}
+	second := fx.Provider.Calls[1]
+	if last := second[len(second)-1]; last.Content != planner.UpdateReminder {
+		t.Errorf("second request ends with %q, want UpdateReminder", last.Content)
+	}
+	if after, _ := os.ReadFile(planPath); !bytes.Equal(after, before) {
+		t.Error("the plan file changed")
+	}
+}
+
+// - Verify -yes accepts the update without asking and runs it (ErrRunPlan)
+func Test_Unit_PlanMode_UpdateYes(t *testing.T) {
+	fx, _, planPath, _ := newStaleFixture(t)
+	fx.Session.Config.AssumeYes = true
+	fx.Provider.Script = []model.ChatMessage{modeltest.AssistantToolCall("u1", "update_plan", updateArgsFor("t3"))}
+	err := runPlanModeWith(t, fx, "")
+	if run, ok := errors.AsType[*ErrRunPlan](err); !ok || run.Path != planPath {
+		t.Fatalf("err = %v, want ErrRunPlan for %s", err, planPath)
+	}
+	if strings.Contains(fx.Out.String(), "Accept this update?") {
+		t.Errorf("-yes asked to accept:\n%s", fx.Out.String())
+	}
+	if p := readPlanFile(t, planPath); p.Version != 2 {
+		t.Errorf("version = %d, want 2", p.Version)
 	}
 }

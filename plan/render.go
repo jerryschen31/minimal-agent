@@ -98,6 +98,15 @@ func taskBlock(t Task) string {
 	return s
 }
 
+// Markdown returns t as its plan file writes it: the "### tN: title" heading, its field lines (reason included), then
+// the body, ending in "\n".
+//
+// Notes:
+//   - Plan mode shows a plan update's changed and added tasks this way.
+func (t Task) Markdown() string {
+	return taskBlock(t) + "\n"
+}
+
 // Summary returns what plan mode shows before asking to accept p: a header line, one line per task, then the
 // assumptions.
 //

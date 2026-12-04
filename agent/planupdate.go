@@ -1,8 +1,13 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
+	"github.com/jerryschen31/minimal-agent/agent/planner"
 	"github.com/jerryschen31/minimal-agent/plan"
 	"github.com/jerryschen31/minimal-agent/state"
 )
@@ -84,4 +89,102 @@ func taskStatusWord(s state.TaskStatus) string {
 		return "cut off by a crash"
 	}
 	return string(s)
+}
+
+// planUpdate is a plan update in progress: the plan on disk, its run history, and the plan's lock, held from loading
+// the history until the plan is written or plan mode gives up.
+type planUpdate struct {
+	path   string          // the plan file
+	old    plan.Plan       // the plan as it is on disk (hand edits included)
+	state  state.PlanState // its runs' history; no tasks when it never ran
+	unlock func() error    // releases the plan's lock; nil once released
+}
+
+// startPlanUpdate opens the state folder, takes the lock of the plan old at path and loads its run history.
+//
+// Notes:
+//   - Uses the same state calls as auto mode's openRun (ResolveStateDir, OpenHome, NewPlanRef, Lock, Load), so it finds
+//     the same history: by plan_id, or by path for a plan without one. OpenHome creates the state folder if needed.
+//   - [agent] The lock is held while updating so a run can't start on the plan halfway through an update, and an update
+//     can't happen while a run is going (DECISIONS.md § 2026-12-03 — Plan update). A held lock is an error that says so;
+//     nothing is written.
+//   - An empty stateDir is an error: without the history the planner can't tell what is done.
+func startPlanUpdate(cs *ChatSession, path string, old plan.Plan) (*planUpdate, error) {
+	dir, err := cs.Config.ResolveStateDir()
+	if err != nil {
+		return nil, err
+	}
+	if dir == "" {
+		return nil, errors.New("stateDir is empty: updating a plan reads its run history from the state folder")
+	}
+	home, err := state.OpenHome(dir)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := state.NewPlanRef(old.PlanID, path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	unlock, err := home.Lock(ref)
+	if locked, ok := errors.AsType[*state.LockedError](err); ok {
+		return nil, fmt.Errorf("%w; %s can't be updated while it runs: wait for the run to end, or stop it", locked, path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	st, err := home.Load(ref)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return &planUpdate{path: path, old: old, state: st, unlock: unlock}, nil
+}
+
+// release releases the plan's lock; calling it again does nothing.
+//
+// Notes: none.
+func (u *planUpdate) release() {
+	if u.unlock != nil {
+		u.unlock()
+		u.unlock = nil
+	}
+}
+
+// job returns the planner job that updates the plan for the saved objective in pd, and its update_plan tool (for the
+// removed tasks' reasons once it accepts).
+//
+// Notes:
+//   - A new tool each call: after the user turns an update down and revises the objective, the next update is for the
+//     revised objective, from the same plan on disk.
+//   - The history gives the tool the IDs earlier runs used (never given to a new task) and the first message each
+//     task's status (taskStatusWord).
+func (u *planUpdate) job(cs *ChatSession, pd *planModeDetails) (plannerJob, *planner.UpdatePlan) {
+	tool := planner.NewUpdatePlan(u.old, *pd.Objective, cs.Config.MaxPlanTasks, slices.Sorted(maps.Keys(u.state.Tasks)))
+	status := map[string]string{}
+	for id, ts := range u.state.Tasks {
+		status[id] = taskStatusWord(ts.Status)
+	}
+	return plannerJob{
+		tool:     tool,
+		prompt:   planner.UpdatePrompt,
+		first:    planner.UpdateMessage(pd.ObjectivePath, *pd.Objective, u.old, status, tool.NextID()),
+		reminder: planner.UpdateReminder,
+		accepted: func() *plan.Plan { return tool.Accepted },
+		label:    "Updating the plan " + u.path + " for the changed objective ...",
+	}, tool
+}
+
+// changedTasks returns the changed and added tasks of p (compared with old) in full, as the plan file writes them,
+// each followed by a blank line; "" when there are none.
+//
+// Notes:
+//   - Kept tasks are left out: the user already reviewed them. Removed ones are only in the summary.
+func changedTasks(old, p plan.Plan) string {
+	var b strings.Builder
+	for _, c := range plan.Diff(old, p) {
+		if c.Kind == plan.Changed || c.Kind == plan.Added {
+			b.WriteString(c.Task.Markdown() + "\n")
+		}
+	}
+	return b.String()
 }

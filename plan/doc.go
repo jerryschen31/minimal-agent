@@ -113,6 +113,7 @@
 //	  func (p Plan) Body() string
 //	  func sectionBlock(heading, body string) string
 //	  func taskBlock(t Task) string
+//	  func (t Task) Markdown() string
 //	  func Summary(p Plan) string
 //	  func taskLabel(t Task) string
 //	  func writeAssumptions(b *strings.Builder, p Plan)

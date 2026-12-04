@@ -132,6 +132,9 @@ go run . -mode plan -obj <file|text> [-y]        # plan an objective file (or te
                                                  # <name>.plan.md after "Accept this plan? [Y/n]", then "Run now? [y/N]"
                                                  # (y: main sets up a new agent for auto mode on the plan). -y accepts
                                                  # AND runs; then no terminal needed. Own defaults: GetDefaultConfig("plan")
+                                                 # objective changed since its plan: the plan is UPDATED (update_plan:
+                                                 # keep/change/add/remove; same plan_id, version + 1), "Accept this
+                                                 # update? [Y/n]"; refused while a run holds the plan's lock
 go run . -mode plan -obj <file> -plan <file>     # write the plan to a file you name (a non-plan file there is replaced
                                                  # only after "Replace it? [y/N]"); the plan copies the objective in
 go run . -mode auto -plan <file> [-y]            # (alias -mode autonomous) read and check a plan (any name), summary,
