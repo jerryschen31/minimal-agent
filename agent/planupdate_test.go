@@ -433,3 +433,26 @@ func Test_Unit_PlanMode_UpdateRerunsEndOfInputAndYes(t *testing.T) {
 		t.Errorf("-yes kept a task:\n%s", p.Markdown())
 	}
 }
+
+//   - Verify the update summary is drawn after the re-run answers, so it matches the plan that is written: t2 answered
+//     no shows "done, kept" and the next run counts it as skipped, and the summary comes after the last question
+func Test_Unit_PlanMode_UpdateSummaryAfterReruns(t *testing.T) {
+	fx, _, _ := newRerunFixture(t)
+	if err := runPlanModeWith(t, fx, "n\n\ny\nn\n"); err != nil { // t2 no, t3 default no, accept, don't run
+		t.Fatalf("planMode: %v\n%s", err, fx.Out.String())
+	}
+	out := fx.Out.String()
+	lastQuestion := strings.Index(out, "t3: Publish it (effects: external")
+	summary := strings.Index(out, "Plan 2 (Word counter)")
+	if lastQuestion < 0 || summary < lastQuestion {
+		t.Errorf("the summary is not after the re-run questions:\n%s", out)
+	}
+	for _, want := range []string{"done, kept (keep done)", "Next run: 2 skipped, 1 run."} {
+		if !strings.Contains(out[max(summary, 0):], want) {
+			t.Errorf("summary lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "runs again after t1\n") || strings.Contains(out, "Next run: 0 skipped") {
+		t.Errorf("the summary still shows a re-run the answers ruled out:\n%s", out)
+	}
+}

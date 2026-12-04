@@ -1768,3 +1768,8 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   `Test_Unit_AutoRun_ExternalRerunAsks`, `_ExternalRerunWaitsOrKept`, `Test_Unit_PlanMode_UpdateAsksReruns`,
   `_UpdateRerunsEndOfInputAndYes`; no existing test changed or removed. Copilot's `config.template.json` comment: no
   change (Jerry). **Next:** unchanged (live gpt-5-mini run, then step 3).
+- **PR #53 review fix** (same day): the update summary was drawn before the re-run questions, so after a no it still
+  said "runs again" and showed the old "Next run" counts. `planStep` now shows the changed tasks, asks the re-run
+  questions, then draws `updateSummary` from the answered plan. New test `Test_Unit_PlanMode_UpdateSummaryAfterReruns`
+  (fails on the old order); no test changed or removed. The other comment (`config.template.json` askRules) again
+  needs no change.

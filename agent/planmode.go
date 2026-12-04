@@ -208,8 +208,9 @@ func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //   - A stale plan (fromFlag, the objective changed since it was made) is updated, not replaced (DECISIONS.md
 //     § 2026-12-03): startPlanUpdate takes the plan's lock (a run in progress is an error) and loads its run history,
 //     the planner runs with update_plan (planUpdate.job), and the changed and added tasks are shown in full, then
-//     updateSummary, then askReruns (for each done task that would run again because an earlier one runs: "Run it
-//     again?", default yes, no for an external task; a no writes "keep done:"), then "Accept this update? [Y/n]: ". Turning it down works as for a new plan; after /save the
+//     askReruns (for each done task that would run again because an earlier one runs: "Run it again?", default yes, no
+//     for an external task; a no writes "keep done:"), then updateSummary (after the answers, so its statuses and
+//     "Next run" counts are those of the plan that is written), then "Accept this update? [Y/n]: ". Turning it down works as for a new plan; after /save the
 //     update runs again, from the same plan on disk. The lock is released before "Run now?" (and on any other way out).
 //   - The plan goes to pd.PlanPath (-plan, else next to the objective). A file there that is not a plan (no front
 //     matter, and Cleanup fails or finds no tasks) is the user's own file: only at a -plan path, and it is replaced
@@ -286,22 +287,20 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 		if err != nil {
 			return err
 		}
-		question := "Accept this plan? [Y/n]: "
+		question := "Accept this update? [Y/n]: "
 		if upd != nil {
-			// only the new text (changed and added tasks), then the changes and what the next run does
-			fmt.Fprint(w, "\n"+changedTasks(upd.old, p)+updateSummary(upd.old, p, update.RemovedWhy, upd.state))
-			question = "Accept this update? [Y/n]: "
-		} else {
-			fmt.Fprint(w, "\n"+p.Body()+"\n"+plan.Summary(p)) // the plan as its file will read (no front matter), then the summary
-		}
-
-		if upd != nil {
-			// done tasks the update would run again only because an earlier one runs: ask about each (-yes: none asked)
+			// only the new text (changed and added tasks); then the re-run questions (-yes: none asked); then the
+			// changes and what the next run does, drawn after the answers so they match the plan that is written
+			fmt.Fprint(w, "\n"+changedTasks(upd.old, p))
 			if p, err = askReruns(ctx, cs, reader, p, upd.state); errors.Is(err, io.EOF) {
 				return noPlan()
 			} else if err != nil {
 				return err
 			}
+			fmt.Fprint(w, updateSummary(upd.old, p, update.RemovedWhy, upd.state))
+		} else {
+			question = "Accept this plan? [Y/n]: "
+			fmt.Fprint(w, "\n"+p.Body()+"\n"+plan.Summary(p)) // the plan as its file will read (no front matter), then the summary
 		}
 		accept := cs.Config.AssumeYes
 		if !accept {

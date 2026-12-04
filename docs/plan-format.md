@@ -70,7 +70,8 @@ Accept this update? [Y/n]:
   working directory (an earlier task changed, so its result is likely out of date) and **no for an `effects: external`
   task** (running it again repeats the email or the trade). A no writes `keep done: not re-run after t3 changed (plan
   version 2)` into the task: the task is skipped from then on, until it changes itself. `-y` asks nothing: workdir
-  tasks run again, and external ones are asked at run time.
+  tasks run again, and external ones are asked at run time. The questions come before the summary, so the summary
+  (and its `Next run` line) shows the plan as you answered.
 - **Removing a task undoes nothing:** files it made stay. If they should go, say so in the objective and the planner
   adds a task that removes them.
 - The plan keeps its `plan_id` and gets the next `plan_version`, so its run history stays with it. While a run of the
