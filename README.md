@@ -63,3 +63,7 @@ Autonomous mode v1. Go code handles starting same-process worker agents to execu
 
 [f65d227](https://github.com/jerryschen31/minimal-agent/tree/f65d22740e92b18b728dbc86d98acbd91ec8612a)<br>
 Added token usage tracking. This will be important once we implement more extensive autonomous mode.<br>
+
+[23f1538](https://github.com/jerryschen31/minimal-agent/tree/23f1538a545019555d9df1add0895721d5957a59)<br>
+Plan mode can now be used to update the objective file, which properly updates the plan file.<br>
+
