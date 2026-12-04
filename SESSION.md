@@ -1720,3 +1720,12 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   test or the cascade each fails a test.
 - **Next:** U1, the change summary in `plan/` (`=`/`~`/`+`/`-` by ID and `DefinitionHash`, with each task's status from
   the state, using `tasksToRun` for "skipped / runs again").
+- **U1 built** (same day): `plan/diff.go` — `Diff(old, new) []Change` (`=` `~` `+` `-` by ID and `DefinitionHash`; new
+  file order, removed last) and `UpdateSummary(p, changes, note)` (header counts, lined-up status column, `why:` lines,
+  assumptions); `plan.Summary` now shares `taskLabel`, `writeAssumptions`, `planHeading` with it (output unchanged).
+  `agent/planupdate.go` — `updateSummary(old, p, removedWhy, st)` gives each task's status from `tasksToRun` (the runner's
+  own rule) and adds "Next run: N skipped, M run."; nothing calls it until U3. Small change from the shape: the line
+  layout lives in `plan/` (one place for both summaries) and the agent passes a `note` callback. Tests:
+  `Test_Unit_Diff`, `Test_Unit_UpdateSummary`, `_NoChanges` (plan); `Test_Unit_UpdateSummary_AfterARun`, `_NeverRan`,
+  `_OtherStatuses` (agent). Spacing counts as unchanged only for plans read through Cleanup (or built by propose_plan).
+  **Next:** U2, `update_plan`; open point for it: `keep` clears the copied task's `reason:` (not in the hash).

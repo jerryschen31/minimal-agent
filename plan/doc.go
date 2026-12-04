@@ -88,6 +88,10 @@
 //	  func NormalizeTaskID(s string) (string, bool)
 //	  func tidyBody(lines []line) (string, []Fix)
 //
+//	diff.go
+//	  func Diff(old, new Plan) []Change
+//	  func UpdateSummary(p Plan, changes []Change, note func(Change) TaskNote) string
+//
 //	objective.go
 //	  func ObjectiveSection(objectiveMarkdown string) string
 //
@@ -110,4 +114,7 @@
 //	  func sectionBlock(heading, body string) string
 //	  func taskBlock(t Task) string
 //	  func Summary(p Plan) string
+//	  func taskLabel(t Task) string
+//	  func writeAssumptions(b *strings.Builder, p Plan)
+//	  func planHeading(p Plan) string
 package plan

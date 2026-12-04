@@ -28,6 +28,7 @@ minimal-agent/
 │   ├── meter.go
 │   ├── output.go
 │   ├── planmode.go
+│   ├── planupdate.go
 │   ├── react.go
 │   ├── session.go
 │   ├── director/
@@ -81,6 +82,7 @@ minimal-agent/
 │   └── parse.go
 ├── plan/
 │   ├── cleanup.go
+│   ├── diff.go
 │   ├── doc.go
 │   ├── objective.go
 │   ├── plan.go
@@ -332,6 +334,10 @@ planmode.go
   func isYes(answer string, def bool) bool
   func (e *ErrRunPlan) Error() string
   func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
+
+planupdate.go
+  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
+  func taskStatusWord(s state.TaskStatus) string
 
 react.go
   func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)
@@ -667,6 +673,10 @@ cleanup.go
   func NormalizeTaskID(s string) (string, bool)
   func tidyBody(lines []line) (string, []Fix)
 
+diff.go
+  func Diff(old, new Plan) []Change
+  func UpdateSummary(p Plan, changes []Change, note func(Change) TaskNote) string
+
 objective.go
   func ObjectiveSection(objectiveMarkdown string) string
 
@@ -689,6 +699,9 @@ render.go
   func sectionBlock(heading, body string) string
   func taskBlock(t Task) string
   func Summary(p Plan) string
+  func taskLabel(t Task) string
+  func writeAssumptions(b *strings.Builder, p Plan)
+  func planHeading(p Plan) string
 ```
 
 ## state (package state)

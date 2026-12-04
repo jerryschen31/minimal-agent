@@ -185,6 +185,10 @@
 //	  func (e *ErrRunPlan) Error() string
 //	  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
 //
+//	planupdate.go
+//	  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
+//	  func taskStatusWord(s state.TaskStatus) string
+//
 //	react.go
 //	  func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)
 //	  func runToolCall(ctx context.Context, cs *ChatSession, taskTrace *trace.Scope, call model.ToolCall, cutOff bool) (msg model.ChatMessage, endTurn bool)
