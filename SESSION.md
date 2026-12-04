@@ -1751,3 +1751,12 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   `Test_Unit_PlanMode_ObjectiveFlag_StalePlan` (it expected the old "step 4" error; replaced by `_UpdatesStalePlan`).
   Docs: `plan-format.md` (new section "Changing the objective"), `auto-mode.md`, `CLAUDE.md`, `PLAN-auto-mode.md`.
   **Not tried yet with a real model.** **Next:** E1, "Edit objective? [Y/n]" after "Run now? N", ending in this update.
+- **E1 built** (same day; Jerry's original request): after "Run now? N", "Edit objective? [Y/n]" (blank = yes) reopens
+  the objective chat with `planner.EditNote` (saved objective + plan; the model recaps and asks what to change). `/save`
+  → `planStep(…, fromFlag=true)` again, which finds the plan stale and updates it (U3), then asks "Run now?" again
+  (recursion, one level per edit round). `/exit` → "Nothing changed; … is still up to date." `afterPlan` replaces the
+  direct `askRunNow` calls; `askRunNow` now returns `(bool, error)` and no longer prints "To run it later"
+  (`runCommand` builds that line). Ctrl+D at "Run now?" skips the edit question; `-yes` never reaches it. Tests:
+  `Test_Unit_PlanMode_EditObjective_UpdatesPlan`, `_No`, `_ExitWithoutSave`, `_EndOfInput`, `_NotAskedWithYes`,
+  `Test_Unit_EditNote`; no existing test changed. The plan-update slice (U0–U3 + E1) is done; **next:** a live run
+  with gpt-5-mini on `examples/objective-test-5.md` (edit round + update), then step 3 (orchestrator mode).

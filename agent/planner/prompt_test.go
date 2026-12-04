@@ -99,3 +99,20 @@ func Test_Unit_UpdatePrompt(t *testing.T) {
 		t.Errorf("PlanPrompt should hold taskRules and not mention update_plan")
 	}
 }
+
+//   - Verify EditNote holds the objective's path, the objective, the plan without front matter, and asks for a recap
+//     before any change, with changes going through update_objective
+func Test_Unit_EditNote(t *testing.T) {
+	p := plan.Plan{PlanID: "abc", Title: "Words", Tasks: []plan.Task{{ID: "t1", Title: "Write it", Body: "Do it."}}}
+	o := objective.Objective{ObjText: "Count words."}
+	got := EditNote("dir/goal.md", o, "dir/goal.plan.md", p)
+	for _, want := range []string{"dir/goal.md", "dir/goal.plan.md", "<objective>\n" + strings.TrimSpace(o.Markdown()) + "\n</objective>",
+		"### t1: Write it", "Recap the objective", "Don't change anything until I answer", "update_objective"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("EditNote() lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "plan_id") {
+		t.Errorf("EditNote() shows the front matter:\n%s", got)
+	}
+}

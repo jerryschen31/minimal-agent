@@ -1064,3 +1064,132 @@ func Test_Unit_PlanMode_RunNow(t *testing.T) {
 		})
 	}
 }
+
+// ---- after the plan: "Edit objective?" ----
+
+// newUpToDateFixture returns a -objective fixture (countObjective) whose plan is up to date, with a temporary state
+// folder; it returns the objective's path, the plan's path, and the plan file's bytes.
+func newUpToDateFixture(t *testing.T) (*chatSessionFixture, *planModeDetails, string, string, []byte) {
+	t.Helper()
+	fx, pd, path := newFlagPlanFixture(t, countObjective)
+	fx.Session.Config.StateDir = filepath.Join(t.TempDir(), "state")
+	before := writePlanFor(t, path, countObjective, validPlanArgs)
+	return fx, pd, path, plan.PathFor(path), before
+}
+
+//   - Verify the whole edit round: Run now? n, Edit objective? (blank = yes), the chat opens with EditNote (the saved
+//     objective and the plan), the model recaps, the user asks for a change, update_objective, /save, Save over? y, then
+//     the plan is updated (update_plan) and accepted, and Run now? and Edit objective? are asked again (n, n)
+func Test_Unit_PlanMode_EditObjective_UpdatesPlan(t *testing.T) {
+	fx, pd, path, planPath, _ := newUpToDateFixture(t)
+	old := readPlanFile(t, planPath)
+	revised := objective.Objective{ObjText: "Count words in a file, and read the file from an argument."}
+	fx.Provider.Script = []model.ChatMessage{
+		modeltest.AssistantText("You want a word counter. So far:\n- Objective: count words\nWhat would you like to change?"),
+		modeltest.AssistantToolCall("call_1", "update_objective", `{"objective":"`+revised.ObjText+`"}`),
+		modeltest.AssistantText("Updated."),
+		modeltest.AssistantToolCall("call_2", "update_plan", updateArgsFor("t3")),
+	}
+	if err := runPlanModeWith(t, fx, "n\n\nread the file from an argument\n/save\ny\ny\nn\nn\n"); err != nil {
+		t.Fatalf("planMode: %v\n%s", err, fx.Out.String())
+	}
+	if len(fx.Provider.Calls) != 4 {
+		t.Fatalf("model calls = %d, want 4 (recap, 2 chat, update)", len(fx.Provider.Calls))
+	}
+	chat := fx.Provider.Calls[0]
+	if want := planner.EditNote(path, countObjective, planPath, old); len(chat) != 2 || chat[1].Content != want {
+		t.Errorf("the edit chat's first request = %d messages, last %q; want the system message and EditNote", len(chat), chat[len(chat)-1].Content)
+	}
+	checkNoConsecutiveUserMessages(t, fx)
+	if data, _ := os.ReadFile(path); string(data) != revised.Markdown() || *pd.Objective != revised {
+		t.Errorf("objective file = %q, want the revised objective", data)
+	}
+	if p := readPlanFile(t, planPath); p.Version != 2 || p.ObjectiveHash != revised.Hash() || p.PlanID != old.PlanID {
+		t.Errorf("plan version %d, hash %q, id %q: want version 2 for the revised objective, same id", p.Version, p.ObjectiveHash, p.PlanID)
+	}
+	out := fx.Out.String()
+	for want, n := range map[string]int{"Run now? [y/N]: ": 2, "Edit objective? [Y/n]: ": 2, "Accept this update? [Y/n]: ": 1,
+		"Updating the plan " + planPath: 1, "To run it later: ": 1} {
+		if got := strings.Count(out, want); got != n {
+			t.Errorf("%q appears %d times, want %d:\n%s", want, got, n, out)
+		}
+	}
+}
+
+// - Verify Run now? n, then n to Edit objective?: how to run it later, no model call, nothing written
+func Test_Unit_PlanMode_EditObjective_No(t *testing.T) {
+	fx, _, path, planPath, before := newUpToDateFixture(t)
+	objBefore, _ := os.ReadFile(path)
+	if err := runPlanModeWith(t, fx, "n\nn\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.Provider.Calls) != 0 {
+		t.Errorf("model calls = %d, want none", len(fx.Provider.Calls))
+	}
+	if !strings.Contains(fx.Out.String(), "To run it later: minagent -mode auto -plan "+planPath) {
+		t.Errorf("output lacks how to run it later:\n%s", fx.Out.String())
+	}
+	checkFilesUnchanged(t, path, objBefore, planPath, before)
+}
+
+// - Verify leaving the edit chat without /save changes nothing and says so, then how to run it later
+func Test_Unit_PlanMode_EditObjective_ExitWithoutSave(t *testing.T) {
+	fx, _, path, planPath, before := newUpToDateFixture(t)
+	objBefore, _ := os.ReadFile(path)
+	fx.Provider.Script = []model.ChatMessage{modeltest.AssistantText("So far: ... What would you like to change?")}
+	if err := runPlanModeWith(t, fx, "n\n\n/exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	out := fx.Out.String()
+	for _, want := range []string{"Nothing changed; " + planPath + " is still up to date.", "To run it later: "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	checkFilesUnchanged(t, path, objBefore, planPath, before)
+}
+
+// - Verify the end of input at Edit objective? counts as no, and at Run now? the edit question isn't asked at all
+func Test_Unit_PlanMode_EditObjective_EndOfInput(t *testing.T) {
+	for _, tt := range []struct {
+		name, input string
+		asked       bool
+	}{{"at Edit objective?", "n\n", true}, {"at Run now?", "", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			fx, _, _, _, _ := newUpToDateFixture(t)
+			if err := runPlanModeWith(t, fx, tt.input); err != nil {
+				t.Fatal(err)
+			}
+			out := fx.Out.String()
+			if strings.Contains(out, "Edit objective?") != tt.asked || !strings.Contains(out, "To run it later: ") ||
+				len(fx.Provider.Calls) != 0 {
+				t.Errorf("asked %v (want %v), %d model calls:\n%s", strings.Contains(out, "Edit objective?"), tt.asked,
+					len(fx.Provider.Calls), out)
+			}
+		})
+	}
+}
+
+// - Verify -yes runs the plan (ErrRunPlan) and never asks Edit objective?
+func Test_Unit_PlanMode_EditObjective_NotAskedWithYes(t *testing.T) {
+	fx, _, _, planPath, _ := newUpToDateFixture(t)
+	fx.Session.Config.AssumeYes = true
+	err := runPlanModeWith(t, fx, "")
+	if run, ok := errors.AsType[*ErrRunPlan](err); !ok || run.Path != planPath {
+		t.Fatalf("err = %v, want ErrRunPlan", err)
+	}
+	if strings.Contains(fx.Out.String(), "Edit objective?") {
+		t.Errorf("-yes asked Edit objective?:\n%s", fx.Out.String())
+	}
+}
+
+// checkFilesUnchanged fails the test if the objective or the plan file no longer holds its bytes from before.
+func checkFilesUnchanged(t *testing.T, objPath string, objBefore []byte, planPath string, planBefore []byte) {
+	t.Helper()
+	if after, _ := os.ReadFile(objPath); !bytes.Equal(after, objBefore) {
+		t.Error("the objective file changed")
+	}
+	if after, _ := os.ReadFile(planPath); !bytes.Equal(after, planBefore) {
+		t.Error("the plan file changed")
+	}
+}

@@ -5,6 +5,7 @@ auto mode carries the plan out, one task at a time, writing down everything it d
 
 ```sh
 minagent -mode plan -objective goal.md        # make goal.plan.md; "Accept this plan?", then "Run now? [y/N]"
+                                              # (n: "Edit objective? [Y/n]" to change it, which updates the plan)
 minagent -mode auto -plan goal.plan.md        # run it ("-mode autonomous" is the same); "Run? [Y/n]" first
 minagent -mode plan -objective goal.md -y     # plan, accept and run in one go (no questions)
 ```

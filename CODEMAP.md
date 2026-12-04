@@ -335,7 +335,9 @@ planmode.go
   func writeFileAtomic(path string, data []byte) error
   func isYes(answer string, def bool) bool
   func (e *ErrRunPlan) Error() string
-  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
+  func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error
+  func runCommand(planPath string) string
+  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error)
 
 planupdate.go
   func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
@@ -393,6 +395,7 @@ prompt.go
   func UpdateMessage(objectivePath string, o objective.Objective, current plan.Plan, status map[string]string, nextID string) string
   func PlanMessage(objectivePath string, o objective.Objective) string
   func RevisionNote(p plan.Plan, change string) string
+  func EditNote(objectivePath string, o objective.Objective, planPath string, p plan.Plan) string
 
 propose.go
   func NewProposePlan(objectivePath string, o objective.Objective, maxTasks int) *ProposePlan

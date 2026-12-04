@@ -169,3 +169,22 @@ func RevisionNote(p plan.Plan, change string) string {
 		"\n\nChanges go into the objective with update_objective, not into the plan: after /save the plan is made again " +
 		"from the objective."
 }
+
+// EditNote returns the user message that reopens the objective chat after "Run now? N" and "Edit objective? Y": the
+// saved objective, the plan made from it, and what the model should do first.
+//
+// Notes:
+//   - The model is asked to recap the objective and ask what to change, and not to change anything yet: the objective
+//     chat's system prompt already makes every reply an acknowledgement, "So far:" bullets and one question.
+//   - The plan is included so the user can ask for plan-level changes ("split t3"); they go into the objective with
+//     update_objective, and after /save the plan is updated from it (DECISIONS.md § 2026-12-03: the plan is a lockfile).
+//   - The parts are wrapped in tags: the objective and the plan have headings of their own.
+func EditNote(objectivePath string, o objective.Objective, planPath string, p plan.Plan) string {
+	return "I want to change the objective saved in " + objectivePath + ". Here it is, and the plan made from it (" +
+		planPath + "):\n\n" +
+		"<objective>\n" + strings.TrimSpace(o.Markdown()) + "\n</objective>\n\n" +
+		"<plan>\n" + strings.TrimSpace(p.Body()) + "\n</plan>\n\n" +
+		"Recap the objective in a few short bullets and ask me what I want to change. Don't change anything until I " +
+		"answer. Changes go into the objective with update_objective; after I /save, the plan is updated from it (tasks " +
+		"the change doesn't touch are kept, so finished work isn't redone)."
+}

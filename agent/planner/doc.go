@@ -11,7 +11,8 @@
 //     tasks copied exactly with their reason cleared), checks it like propose_plan, and ends the turn when it passes.
 //     UpdatePrompt, UpdateMessage and UpdateReminder are its prompts (DECISIONS.md § 2026-12-03 — Plan update).
 //   - PlanPrompt and PlanMessage are the planner run's system prompt and first message; RevisionNote is the message
-//     that reopens the chat with the plan the user turned down and what they want changed. The objective chat's own system prompt is plan mode's default "systemPrompt" in
+//     that reopens the chat with the plan the user turned down and what they want changed. EditNote reopens it after "Run now? N"
+//     and "Edit objective? Y", with the saved objective and its plan. The objective chat's own system prompt is plan mode's default "systemPrompt" in
 //     config, so a config file can replace it.
 //
 // It sits under agent/ because only plan mode (agent/planmode.go) uses it, but it is its own package: it imports
@@ -32,6 +33,7 @@
 //	  func UpdateMessage(objectivePath string, o objective.Objective, current plan.Plan, status map[string]string, nextID string) string
 //	  func PlanMessage(objectivePath string, o objective.Objective) string
 //	  func RevisionNote(p plan.Plan, change string) string
+//	  func EditNote(objectivePath string, o objective.Objective, planPath string, p plan.Plan) string
 //
 //	propose.go
 //	  func NewProposePlan(objectivePath string, o objective.Objective, maxTasks int) *ProposePlan

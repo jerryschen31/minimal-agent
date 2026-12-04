@@ -38,7 +38,10 @@ asking. Running plan mode again on an objective whose plan is up to date just sh
 ## Changing the objective: the plan is updated
 
 **Edit the objective, not the plan.** The plan works like a lockfile (`package-lock.json`): plan mode keeps it in step
-with the objective, and you review what changed. Run plan mode again on the edited objective:
+with the objective, and you review what changed. Either edit the objective file and run plan mode again on it, or
+answer **n** to `Run now?` and **Y** to `Edit objective? [Y/n]`: the chat reopens, the model recaps the objective and
+asks what to change (you can ask for plan changes too, like "split t3"; they go into the objective), and after `/save`
+the plan is updated:
 
 ```
 Updating the plan objective.plan.md for the changed objective ...

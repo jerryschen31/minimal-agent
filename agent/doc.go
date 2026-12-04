@@ -184,7 +184,9 @@
 //	  func writeFileAtomic(path string, data []byte) error
 //	  func isYes(answer string, def bool) bool
 //	  func (e *ErrRunPlan) Error() string
-//	  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
+//	  func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error
+//	  func runCommand(planPath string) string
+//	  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error)
 //
 //	planupdate.go
 //	  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string

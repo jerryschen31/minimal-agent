@@ -223,8 +223,9 @@ func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //     /save the plan is made again and the questions repeat. No, Ctrl+D, or leaving the chat without /save write
 //     nothing.
 //   - Ctrl+C during the planner run ends plan mode with nothing written (runPlanner reports it).
-//   - After the plan is written, or an existing one is up to date: askRunNow ("Run now? [y/N]"; -yes answers yes), whose
-//     yes is an *ErrRunPlan for the caller.
+//   - After the plan is written, or an existing one is up to date: afterPlan ("Run now? [y/N]", -yes answers yes, whose
+//     yes is an *ErrRunPlan for the caller; after no, "Edit objective? [Y/n]", which reopens the chat and, after /save,
+//     calls planStep again to update the plan).
 func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, fromFlag bool) error {
 	pd := cs.ModeDetails.(*planModeDetails)
 	w := cs.OutBuffer
@@ -267,7 +268,7 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			}
 			fmt.Fprint(w, plan.Summary(old))
 			fmt.Fprintf(w, "%s is up to date with %s.\n", planPath, pd.ObjectivePath)
-			return askRunNow(ctx, cs, reader, planPath)
+			return afterPlan(ctx, interrupts, cs, reader, old)
 		}
 	}
 
@@ -327,7 +328,7 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			} else {
 				fmt.Fprintf(w, "Wrote %s (%d tasks).\n", planPath, len(p.Tasks))
 			}
-			return askRunNow(ctx, cs, reader, planPath)
+			return afterPlan(ctx, interrupts, cs, reader, p)
 		}
 
 		answer, err := reader.AskLine(ctx, "Enter chat mode to discuss and revise the plan (Y/n)? : ")
@@ -751,30 +752,84 @@ type ErrRunPlan struct {
 // Notes: none.
 func (e *ErrRunPlan) Error() string { return "run the plan " + e.Path }
 
-// askRunNow asks "Run now? [y/N]" about the plan at planPath and returns an *ErrRunPlan for yes, nil for no.
+// afterPlan asks what to do with the plan p at pd.PlanPath once it is written or found up to date: run it, or edit the
+// objective (which then updates the plan), or neither.
+//
+// Notes:
+//   - "Run now? [y/N]" (askRunNow; -yes answers yes): yes is an *ErrRunPlan for the caller (main runs auto mode).
+//   - No: "Edit objective? [Y/n]: " (blank = yes). No, or Ctrl+D, prints the command that runs the plan later. Ctrl+D at
+//     "Run now?" does the same without asking it (the input is closed).
+//   - Yes: the objective chat reopens with planner.EditNote as its first message (the saved objective and this plan;
+//     the model recaps and asks what to change). The draft is already the saved objective, so /view and /edit work.
+//     Leaving without /save changes nothing ("Nothing changed; … is still up to date.").
+//   - After /save, planStep runs again as with -objective: the saved objective no longer matches the plan, so the plan
+//     is updated (or, saved unchanged, found up to date), and afterPlan is asked again. [agent] Calling planStep again
+//     reuses its stale check, lock and accept flow instead of a second copy; it recurses once per edit round.
+func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error {
+	pd := cs.ModeDetails.(*planModeDetails)
+	w := cs.OutBuffer
+	runLater := func() error {
+		fmt.Fprintf(w, "To run it later: %s\n", runCommand(pd.PlanPath))
+		return nil
+	}
+	run, err := askRunNow(ctx, cs, reader, pd.PlanPath)
+	if run {
+		return &ErrRunPlan{Path: pd.PlanPath}
+	}
+	if errors.Is(err, io.EOF) {
+		return runLater()
+	}
+	if err != nil {
+		return err
+	}
+	answer, err := reader.AskLine(ctx, "Edit objective? [Y/n]: ")
+	if errors.Is(err, io.EOF) || (err == nil && !isYes(answer, true)) {
+		return runLater()
+	}
+	if err != nil {
+		return err
+	}
+	pd.saved, pd.editNote = false, ""
+	saved, err := runObjectiveChat(ctx, interrupts, cs, reader, planner.EditNote(pd.ObjectivePath, *pd.Objective, pd.PlanPath, p))
+	if err != nil {
+		return err
+	}
+	if !saved {
+		fmt.Fprintf(w, "Nothing changed; %s is still up to date.\n", pd.PlanPath)
+		return runLater()
+	}
+	return planStep(ctx, interrupts, cs, reader, true)
+}
+
+// runCommand returns the command that runs the plan at planPath in auto mode, the path quoted if it needs it.
+//
+// Notes: none.
+func runCommand(planPath string) string {
+	if strings.ContainsAny(planPath, " \t'\"") {
+		return fmt.Sprintf("minagent -mode auto -plan %q", planPath)
+	}
+	return "minagent -mode auto -plan " + planPath
+}
+
+// askRunNow asks "Run now? [y/N]" about the plan at planPath and reports whether the answer was yes.
 //
 // Notes:
 //   - -yes answers yes (`-mode plan -objective x -yes` plans and runs in one go). Gates and resume questions in the
 //     run are still never answered by -yes.
-//   - No, or Ctrl+D, prints the command that runs the plan later.
-func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error {
+//   - Yes prints "Starting auto mode on …". Ctrl+D returns false and io.EOF; the caller says how to run it later.
+func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error) {
 	w := cs.OutBuffer
-	command := "minagent -mode auto -plan " + planPath
-	if strings.ContainsAny(planPath, " \t'\"") {
-		command = fmt.Sprintf("minagent -mode auto -plan %q", planPath)
-	}
 	if cs.Config.AssumeYes {
-		fmt.Fprintf(w, "Running it now (-yes; same as: %s)\n", command)
-		return &ErrRunPlan{Path: planPath}
+		fmt.Fprintf(w, "Running it now (-yes; same as: %s)\n", runCommand(planPath))
+		return true, nil
 	}
 	answer, err := reader.AskLine(ctx, "Run now? [y/N]: ")
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+	if err != nil {
+		return false, err
 	}
-	if err != nil || !isYes(answer, false) {
-		fmt.Fprintf(w, "To run it later: %s\n", command)
-		return nil
+	if !isYes(answer, false) {
+		return false, nil
 	}
-	fmt.Fprintf(w, "Starting auto mode on %s (same as: %s)\n", planPath, command)
-	return &ErrRunPlan{Path: planPath}
+	fmt.Fprintf(w, "Starting auto mode on %s (same as: %s)\n", planPath, runCommand(planPath))
+	return true, nil
 }
