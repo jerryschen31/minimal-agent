@@ -1729,3 +1729,14 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   `Test_Unit_Diff`, `Test_Unit_UpdateSummary`, `_NoChanges` (plan); `Test_Unit_UpdateSummary_AfterARun`, `_NeverRan`,
   `_OtherStatuses` (agent). Spacing counts as unchanged only for plans read through Cleanup (or built by propose_plan).
   **Next:** U2, `update_plan`; open point for it: `keep` clears the copied task's `reason:` (not in the hash).
+- **U2 built** (same day): `agent/planner/updateplan.go` — the `update_plan` tool (`NewUpdatePlan(old, o, maxTasks,
+  history)`, `NextID`, `Accepted`, `RemovedWhy`). Operations in new-plan order; `keep` copies the task and clears its
+  reason (hash unchanged); `change`/`add` give the whole task + a one-line reason; `remove` a reason. The model names an
+  added task's ID itself (so other tasks can depend on it) and Go refuses an ID the plan or the history used. Same
+  `plan_id`, version + 1, new objective hash and copy; task notes and hand-added sections kept. `prompt.go`: `PlanPrompt`
+  split into `planIntro + taskRules + planOutro` (checked byte-identical in-session, no permanent test), `UpdatePrompt`
+  (= update intro + `taskRules` + update rules, incl. the re-run cost), `UpdateMessage` (old/new objective, current plan,
+  task status, first new ID; parts in tags), `UpdateReminder`. `propose.go`: `proposedTask.toTask` shared by both tools;
+  `readBack` now accepts the `##` sections the plan already has. Tests: `updateplan_test.go` (7), 2 in `prompt_test.go`;
+  propose tests unchanged. Nothing calls `update_plan` until U3.
+  **Next:** U3, plan-mode wiring (stale plan → lock check → load state → update run → `updateSummary` → accept → write).

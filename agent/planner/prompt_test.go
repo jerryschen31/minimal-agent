@@ -59,3 +59,43 @@ func Test_Unit_PlanPrompt_AsksForBodyLayout(t *testing.T) {
 		}
 	}
 }
+
+//   - Verify UpdateMessage holds the plan's own copy of the old objective, the new objective, the current plan without
+//     front matter, each task's status ("not run" when missing) and the first new ID, and asks for update_plan
+func Test_Unit_UpdateMessage(t *testing.T) {
+	current, _, err := plan.Cleanup([]byte("---\nplan_id: abc\n---\n# Plan: Words\n\n## Objective\n### Objective\nCount words.\n\n" +
+		"## Tasks\n\n### t1: Write it\n\nDo it.\n\n### t2: Test it\n\nTest it.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := objective.Objective{ObjText: "Count words and lines."}
+	got := UpdateMessage("dir/objective.md", o, current, map[string]string{"t1": "done"}, "t3")
+	for _, want := range []string{
+		"dir/objective.md",
+		"<old_objective>\n### Objective\nCount words.\n</old_objective>",
+		"<new_objective>\n" + strings.TrimSpace(o.Markdown()) + "\n</new_objective>",
+		"### t2: Test it",
+		"- t1: done\n- t2: not run\n",
+		"New tasks start at t3.",
+		"update_plan",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("UpdateMessage() lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "plan_id") {
+		t.Errorf("UpdateMessage() shows the front matter:\n%s", got)
+	}
+}
+
+// - Verify UpdatePrompt has the shared task rules and the update rules, and PlanPrompt still asks for propose_plan only
+func Test_Unit_UpdatePrompt(t *testing.T) {
+	for _, want := range []string{taskRules, `"keep" a task`, "runs again", "call update_plan"} {
+		if !strings.Contains(UpdatePrompt, want) {
+			t.Errorf("UpdatePrompt lacks %q", want)
+		}
+	}
+	if !strings.Contains(PlanPrompt, taskRules) || strings.Contains(PlanPrompt, "update_plan") {
+		t.Errorf("PlanPrompt should hold taskRules and not mention update_plan")
+	}
+}

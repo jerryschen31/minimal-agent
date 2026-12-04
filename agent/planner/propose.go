@@ -153,42 +153,56 @@ func (prop proposal) toPlan(objectivePath string, o objective.Objective) (plan.P
 		errs = append(errs, errors.New("title must be one line"))
 	}
 	for i, pt := range prop.Tasks {
-		task := plan.Task{
-			ID:       standardID(pt.ID),
-			Title:    strings.TrimSpace(pt.Title),
-			Needs:    strings.TrimSpace(pt.Needs),
-			DoneWhen: strings.TrimSpace(pt.DoneWhen),
-			Effects:  strings.ToLower(strings.TrimSpace(pt.Effects)),
-			Gate:     strings.TrimSpace(pt.Gate),
-			Body:     strings.TrimSpace(pt.Body),
-		}
-		for _, d := range pt.Depends {
-			task.Depends = append(task.Depends, standardID(d))
-		}
-		name := task.ID
-		if name == "" {
-			name = fmt.Sprintf("task %d", i+1)
-		}
-		if _, ok := plan.NormalizeTaskID(task.ID); !ok {
-			errs = append(errs, fmt.Errorf("task %d (%q): id %q is not t<number> (t1, t2, ...)", i+1, task.Title, task.ID))
-		}
-		if task.Body == "" {
-			errs = append(errs, fmt.Errorf("%s: body is empty: say how the task is done (Approach, Produces, Check)", name))
-		}
-		for _, f := range []struct{ field, value string }{
-			{"title", task.Title}, {"depends", strings.Join(task.Depends, ",")}, {"needs", task.Needs},
-			{"done_when", task.DoneWhen}, {"effects", task.Effects}, {"gate", task.Gate},
-		} {
-			if strings.ContainsAny(f.value, "\r\n") {
-				errs = append(errs, fmt.Errorf("%s: %s must be one line", name, f.field))
-			}
-		}
+		task, taskErrs := pt.toTask(i + 1)
+		errs = append(errs, taskErrs...)
 		p.Tasks = append(p.Tasks, task)
 	}
 	if len(errs) > 0 {
 		return plan.Plan{}, fmt.Errorf("the plan has problems; fix them all and call propose_plan again:\n%w", errors.Join(errs...))
 	}
 	return p, nil
+}
+
+// toTask turns one proposed task into a plan.Task, the n-th in the proposal, and returns the problems with it.
+//
+// Notes:
+//   - Every text is trimmed; IDs and depends are put in standard form (standardID) and effects lower-cased, as
+//     plan.Cleanup does when the file is read back.
+//   - Problems: an ID that isn't t<number>, an empty body, or a line break in title, depends, needs, done_when, effects
+//     or gate. A task is named by its ID, or "task <n>" when it has none. Shared by propose_plan and update_plan.
+func (pt proposedTask) toTask(n int) (plan.Task, []error) {
+	task := plan.Task{
+		ID:       standardID(pt.ID),
+		Title:    strings.TrimSpace(pt.Title),
+		Needs:    strings.TrimSpace(pt.Needs),
+		DoneWhen: strings.TrimSpace(pt.DoneWhen),
+		Effects:  strings.ToLower(strings.TrimSpace(pt.Effects)),
+		Gate:     strings.TrimSpace(pt.Gate),
+		Body:     strings.TrimSpace(pt.Body),
+	}
+	for _, d := range pt.Depends {
+		task.Depends = append(task.Depends, standardID(d))
+	}
+	name := task.ID
+	if name == "" {
+		name = fmt.Sprintf("task %d", n)
+	}
+	var errs []error
+	if _, ok := plan.NormalizeTaskID(task.ID); !ok {
+		errs = append(errs, fmt.Errorf("task %d (%q): id %q is not t<number> (t1, t2, ...)", n, task.Title, task.ID))
+	}
+	if task.Body == "" {
+		errs = append(errs, fmt.Errorf("%s: body is empty: say how the task is done (Approach, Produces, Check)", name))
+	}
+	for _, f := range []struct{ field, value string }{
+		{"title", task.Title}, {"depends", strings.Join(task.Depends, ",")}, {"needs", task.Needs},
+		{"done_when", task.DoneWhen}, {"effects", task.Effects}, {"gate", task.Gate},
+	} {
+		if strings.ContainsAny(f.value, "\r\n") {
+			errs = append(errs, fmt.Errorf("%s: %s must be one line", name, f.field))
+		}
+	}
+	return task, errs
 }
 
 // standardID returns id trimmed and in standard form ("T1" -> "t1"), or just trimmed if it isn't a task ID.
@@ -210,6 +224,7 @@ func standardID(id string) string {
 //     is what is returned and later saved.
 //   - Anything more than tidying is an error: a body line that reads as a heading (an extra section, or tasks lost or
 //     merged) or a task whose ID, title, depends, needs, done_when, effects or gate came back different.
+//   - Sections p already has in Other (a hand-added section an update keeps) are expected; only extra ones are errors.
 func readBack(p plan.Plan) (plan.Plan, error) {
 	back, _, err := plan.Cleanup([]byte(p.Markdown()))
 	if err != nil {
@@ -220,7 +235,15 @@ func readBack(p plan.Plan) (plan.Plan, error) {
 	if back.Title != p.Title {
 		problems = append(problems, "the title changed")
 	}
+	expected := map[string]int{} // sections p has on purpose (a hand-added one an update keeps); any other is a body line read as a heading
+	for _, s := range p.Other {
+		expected[s.Heading]++
+	}
 	for _, s := range back.Other {
+		if expected[s.Heading] > 0 {
+			expected[s.Heading]--
+			continue
+		}
 		problems = append(problems, fmt.Sprintf("a line reads as a section heading (%q)", "## "+s.Heading))
 	}
 	if len(back.Tasks) != len(p.Tasks) {

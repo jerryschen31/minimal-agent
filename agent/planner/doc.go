@@ -1,4 +1,4 @@
-// Package planner holds plan mode's prompts and its three model-facing tools (docs/plans/PLAN-plan-apply.md step 2).
+// Package planner holds plan mode's prompts and its model-facing tools (docs/plans/PLAN-plan-apply.md step 2).
 //
 //   - update_objective (UpdateObjective): the objective chat's tool. It changes the in-memory draft, an
 //     objective.Objective, one section at a time, without showing it; it never writes a file (plan mode's /save does).
@@ -6,6 +6,10 @@
 //     is final; the user is shown the draft and how to save it, and the turn ends (tools.ErrEndTurn).
 //   - propose_plan (ProposePlan): the planner run's tool. It turns the model's tasks into a plan.Plan, checks it, and
 //     ends the turn (tools.ErrEndTurn) when it passes; plan mode then shows it and asks the user to accept it.
+//   - update_plan (UpdatePlan): the planner run's tool when a plan exists and its objective changed. The model names
+//     every current task once (keep, change, remove) and adds new ones; Go builds the next version (same plan_id, kept
+//     tasks copied exactly with their reason cleared), checks it like propose_plan, and ends the turn when it passes.
+//     UpdatePrompt, UpdateMessage and UpdateReminder are its prompts (DECISIONS.md § 2026-12-03 — Plan update).
 //   - PlanPrompt and PlanMessage are the planner run's system prompt and first message; RevisionNote is the message
 //     that reopens the chat with the plan the user turned down and what they want changed. The objective chat's own system prompt is plan mode's default "systemPrompt" in
 //     config, so a config file can replace it.
@@ -25,6 +29,7 @@
 //	  func (t *PresentObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
 //
 //	prompt.go
+//	  func UpdateMessage(objectivePath string, o objective.Objective, current plan.Plan, status map[string]string, nextID string) string
 //	  func PlanMessage(objectivePath string, o objective.Objective) string
 //	  func RevisionNote(p plan.Plan, change string) string
 //
@@ -33,6 +38,7 @@
 //	  func (t *ProposePlan) GetToolDefinition() model.ToolDef
 //	  func (t *ProposePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
 //	  func (prop proposal) toPlan(objectivePath string, o objective.Objective) (plan.Plan, error)
+//	  func (pt proposedTask) toTask(n int) (plan.Task, []error)
 //	  func standardID(id string) string
 //	  func readBack(p plan.Plan) (plan.Plan, error)
 //
@@ -40,4 +46,12 @@
 //	  func NewUpdateObjective(draft *objective.Objective) *UpdateObjective
 //	  func (t *UpdateObjective) GetToolDefinition() model.ToolDef
 //	  func (t *UpdateObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+//
+//	updateplan.go
+//	  func NewUpdatePlan(old plan.Plan, o objective.Objective, maxTasks int, history []string) *UpdatePlan
+//	  func (t *UpdatePlan) NextID() string
+//	  func idNumber(id string) (int, bool)
+//	  func (t *UpdatePlan) GetToolDefinition() model.ToolDef
+//	  func (t *UpdatePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+//	  func (t *UpdatePlan) toUpdatedPlan(ua updateArgs) (plan.Plan, map[string]string, error)
 package planner

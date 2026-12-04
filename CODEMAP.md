@@ -40,7 +40,8 @@ minimal-agent/
 │       ├── present.go
 │       ├── prompt.go
 │       ├── propose.go
-│       └── update.go
+│       ├── update.go
+│       └── updateplan.go
 ├── cmd/
 │   └── codemap/
 │       ├── doc.go
@@ -384,6 +385,7 @@ present.go
   func (t *PresentObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
 
 prompt.go
+  func UpdateMessage(objectivePath string, o objective.Objective, current plan.Plan, status map[string]string, nextID string) string
   func PlanMessage(objectivePath string, o objective.Objective) string
   func RevisionNote(p plan.Plan, change string) string
 
@@ -392,6 +394,7 @@ propose.go
   func (t *ProposePlan) GetToolDefinition() model.ToolDef
   func (t *ProposePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
   func (prop proposal) toPlan(objectivePath string, o objective.Objective) (plan.Plan, error)
+  func (pt proposedTask) toTask(n int) (plan.Task, []error)
   func standardID(id string) string
   func readBack(p plan.Plan) (plan.Plan, error)
 
@@ -399,6 +402,14 @@ update.go
   func NewUpdateObjective(draft *objective.Objective) *UpdateObjective
   func (t *UpdateObjective) GetToolDefinition() model.ToolDef
   func (t *UpdateObjective) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+
+updateplan.go
+  func NewUpdatePlan(old plan.Plan, o objective.Objective, maxTasks int, history []string) *UpdatePlan
+  func (t *UpdatePlan) NextID() string
+  func idNumber(id string) (int, bool)
+  func (t *UpdatePlan) GetToolDefinition() model.ToolDef
+  func (t *UpdatePlan) CallTool(ctx context.Context, args json.RawMessage) (string, error)
+  func (t *UpdatePlan) toUpdatedPlan(ua updateArgs) (plan.Plan, map[string]string, error)
 ```
 
 ## cmd/codemap (package main)
