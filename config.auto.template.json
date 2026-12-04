@@ -1,0 +1,25 @@
+{
+  "agentMode": "auto",
+
+  "provider": "openai",
+  "model": "gpt-5-mini",
+  "baseUrl": "https://api.openai.com/v1",
+  "apiKeyName": "OPENAI_API_KEY",
+  "maxTokens": 0,
+  "responseTimeoutSeconds": 300,
+
+  "workDir": ".",
+  "maxSteps": 20,
+
+  "maxPlanTasks": 30,
+  "maxTaskAttempts": 3,
+  "runTokenBudget": 2000000,
+  "taskTokenBudget": 0,
+  "runTimeoutMinutes": 60,
+
+  "builtinTools": ["read_file", "list_files", "search_files", "write_file", "edit_file",
+                   "create_directory", "copy_file", "move_file", "run_command"],
+  "runCommands": ["go"],
+  "denyRules": ["run_command:go install*", "run_command:go env -w*"],
+  "askRules": ["*delete*", "*remove*"]
+}

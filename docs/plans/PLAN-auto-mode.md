@@ -131,13 +131,16 @@ never-sent tool calls; automatic resume at startup with a crash-loop limit.
 
 | Task in the plan file | Last run | Runner does |
 |---|---|---|
-| same `DefinitionHash` | done | skip |
+| same `DefinitionHash` | done | skip, unless a task before it runs or finished later (row below) |
+| same `DefinitionHash` | done | run again if a task before it in run order runs, or finished after it (added 2026-12-03, DECISIONS.md § Plan update) |
 | different hash | done | run again (it changed) |
 | new ID | — | run |
 | gone from the plan | done | nothing; listed in the report |
 | any | failed / cut off | run again |
 
-**Step U: plan update, small** (after step 1; replaces most of `PLAN-plan-apply.md` step 4). Plan mode with an existing
+**Step U: plan update, small** (after step 1; replaces most of `PLAN-plan-apply.md` step 4). *Built 2026-12-03 as U0–U3
+(DECISIONS.md § 2026-12-03): operations instead of "copy unchanged tasks exactly", and the re-run rule by order; the
+objective-drift question below is left out (the plan's own copy counts as the old objective).* Plan mode with an existing
 plan and a changed objective: the planner gets the old and new objective, the current plan (with hand edits) and which
 tasks are done, and proposes the new plan; unchanged tasks must be copied exactly (Go checks it); the summary marks
 tasks new, changed or removed; `Accept? [Y/n]`. Left out: drift check, recorded-reads cascade, `-replace` (edit a task

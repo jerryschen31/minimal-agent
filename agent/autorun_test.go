@@ -129,13 +129,13 @@ func Test_Unit_TasksToRun(t *testing.T) {
 		hash[task.ID] = task.DefinitionHash()
 	}
 	st := state.PlanState{Tasks: map[string]state.TaskState{
-		"t1": {Status: state.TaskDone, DefHash: hash["t1"], Run: 2}, // unchanged → skip
-		"t2": {Status: state.TaskDone, DefHash: "sha256:old"},       // changed → run
-		"t3": {Status: state.TaskFailed, DefHash: hash["t3"]},       // failed → run
-		"t4": {Status: state.TaskInterrupted, DefHash: hash["t4"]},  // interrupted → run
-		"t5": {Status: state.TaskRunning},                           // cut off by a crash → run
-		"t9": {Status: state.TaskDone},                              // gone from the plan
-		"t8": {Status: state.TaskFailed},                            // gone from the plan
+		"t1": {Status: state.TaskDone, DefHash: hash["t1"], Run: 2, FinishOrder: 1}, // unchanged → skip
+		"t2": {Status: state.TaskDone, DefHash: "sha256:old"},                       // changed → run
+		"t3": {Status: state.TaskFailed, DefHash: hash["t3"]},                       // failed → run
+		"t4": {Status: state.TaskInterrupted, DefHash: hash["t4"]},                  // interrupted → run
+		"t5": {Status: state.TaskRunning},                                           // cut off by a crash → run
+		"t9": {Status: state.TaskDone},                                              // gone from the plan
+		"t8": {Status: state.TaskFailed},                                            // gone from the plan
 	}}
 	steps, removed := tasksToRun(p, st)
 	var order, skipped []string
@@ -153,6 +153,66 @@ func Test_Unit_TasksToRun(t *testing.T) {
 	}
 	if !slices.Equal(removed, []string{"t8", "t9"}) {
 		t.Errorf("removed = %v, want [t8 t9]", removed)
+	}
+}
+
+//   - Verify the re-run rule: done, unchanged tasks are skipped only up to the first task that runs (changed, new, not
+//     done, or done but finished before the task ahead of it); every task after that runs, with RerunAfter naming why
+func Test_Unit_TasksToRun_Rerun(t *testing.T) {
+	p, _, err := plan.Cleanup([]byte("# Plan: x\n\n## Tasks\n\n" +
+		"### t1: a\n\n### t2: b\n\n### t3: c\n\n### t4: d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := func(id string, order int) state.TaskState {
+		i := slices.IndexFunc(p.Tasks, func(task plan.Task) bool { return task.ID == id })
+		return state.TaskState{Status: state.TaskDone, DefHash: p.Tasks[i].DefinitionHash(), Run: 1, FinishOrder: order}
+	}
+	type want struct{ skipped, rerunAfter []string } // rerunAfter: one entry per task, "" when not set
+	tests := []struct {
+		name  string
+		tasks map[string]state.TaskState
+		want  want
+	}{
+		{"all done in order: all skipped",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2", "t3", "t4"}, []string{"", "", "", ""}}},
+		{"t2 changed: t3 and t4 run again although unchanged and not depending on it",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": {Status: state.TaskDone, DefHash: "sha256:old", FinishOrder: 2},
+				"t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"a re-run cut short: t2 finished after t3, so t3 (and t4) run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 5), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2"}, []string{"", "", "t2", "t3"}}},
+		{"t2 new (never ran): the tasks after it run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"t2 failed: the tasks after it run",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": {Status: state.TaskFailed, FinishOrder: 2},
+				"t3": done("t3", 3), "t4": done("t4", 4)},
+			want{[]string{"t1"}, []string{"", "", "t2", "t2"}}},
+		{"a removed task (t9) re-runs nothing",
+			map[string]state.TaskState{"t1": done("t1", 1), "t9": {Status: state.TaskDone, FinishOrder: 2},
+				"t2": done("t2", 3), "t3": done("t3", 4), "t4": done("t4", 5)},
+			want{[]string{"t1", "t2", "t3", "t4"}, []string{"", "", "", ""}}},
+		{"t3 not done yet: t1 and t2 skipped, t4 runs after it",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t4": done("t4", 4)},
+			want{[]string{"t1", "t2"}, []string{"", "", "", "t3"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps, _ := tasksToRun(p, state.PlanState{Tasks: tt.tasks})
+			var skipped, after []string
+			for _, s := range steps {
+				if s.Skip {
+					skipped = append(skipped, s.Task.ID)
+				}
+				after = append(after, s.RerunAfter)
+			}
+			if !slices.Equal(skipped, tt.want.skipped) || !slices.Equal(after, tt.want.rerunAfter) {
+				t.Errorf("skipped = %v, rerunAfter = %q; want %v, %q", skipped, after, tt.want.skipped, tt.want.rerunAfter)
+			}
+		})
 	}
 }
 
@@ -208,8 +268,8 @@ func Test_Unit_AutoRun_RunsEveryTask(t *testing.T) {
 	checkNothingWritten(t, "plan.md")
 }
 
-//   - Verify a second run of the same plan skips every done task with no model call, and after a task's body is edited
-//     only that task runs (its dependents stay skipped: no cascade)
+//   - Verify a second run of the same plan skips every done task with no model call, and after t1's body is edited t1
+//     and every task after it run again (the re-run rule), each later one shown as "rerun … after t1"
 func Test_Unit_AutoRun_SkipsDoneTasks(t *testing.T) {
 	fx := newThreeTaskFixture(t)
 	if _, err := runAutoYes(t, fx); err != nil {
@@ -225,7 +285,8 @@ func Test_Unit_AutoRun_SkipsDoneTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = runAutoYes(t, fx)
-	if err != nil || !strings.Contains(out, "▶ t1: First") || !strings.Contains(out, "Finished: 1 done, 2 skipped.") {
+	if err != nil || !strings.Contains(out, "▶ t1: First") || !strings.Contains(out, "Finished: 3 done, 0 skipped.") ||
+		!strings.Contains(out, "rerun t2: Second (done in run 0001; runs again after t1)") {
 		t.Errorf("after editing t1: err %v:\n%s", err, out)
 	}
 }
@@ -448,5 +509,143 @@ func Test_Unit_TaskMessage(t *testing.T) {
 	}
 	if strings.Contains(msg, "not a dependency") || strings.Contains(msg, "Make a.") {
 		t.Errorf("message holds another task's text:\n%s", msg)
+	}
+}
+
+//   - Verify "keep done:" skips a done, unchanged task wherever it is (Kept), without stopping the tasks after it from
+//     running again, and does nothing for a task that changed or isn't done
+func Test_Unit_TasksToRun_KeepDone(t *testing.T) {
+	p, _, err := plan.Cleanup([]byte("# Plan: x\n\n## Tasks\n\n" +
+		"### t1: a\n\n### t2: b\n\n### t3: c\nkeep done: no\n\n### t4: d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := func(id string, order int) state.TaskState {
+		i := slices.IndexFunc(p.Tasks, func(task plan.Task) bool { return task.ID == id })
+		return state.TaskState{Status: state.TaskDone, DefHash: p.Tasks[i].DefinitionHash(), Run: 1, FinishOrder: order}
+	}
+	tests := []struct {
+		name          string
+		tasks         map[string]state.TaskState
+		skipped, kept []string
+		rerunAfter    []string
+	}{
+		{"t2 changed: t3 kept, t4 still runs after t2",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": {Status: state.TaskDone, DefHash: "sha256:old", FinishOrder: 2},
+				"t3": done("t3", 3), "t4": done("t4", 4)},
+			[]string{"t1", "t3"}, []string{"t3"}, []string{"", "", "", "t2"}},
+		{"a re-run cut short: t2 finished after t3 (kept) and t4, so t4 runs after t2",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 5), "t3": done("t3", 3), "t4": done("t4", 4)},
+			[]string{"t1", "t2", "t3"}, []string{"t3"}, []string{"", "", "", "t2"}},
+		{"t3 changed: keep done doesn't hold",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t3": {Status: state.TaskDone, DefHash: "sha256:old", FinishOrder: 3},
+				"t4": done("t4", 4)},
+			[]string{"t1", "t2"}, nil, []string{"", "", "", "t3"}},
+		{"t3 failed: keep done doesn't hold",
+			map[string]state.TaskState{"t1": done("t1", 1), "t2": done("t2", 2), "t3": {Status: state.TaskFailed, FinishOrder: 3}},
+			[]string{"t1", "t2"}, nil, []string{"", "", "", ""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps, _ := tasksToRun(p, state.PlanState{Tasks: tt.tasks})
+			var skipped, kept, after []string
+			for _, s := range steps {
+				if s.Skip {
+					skipped = append(skipped, s.Task.ID)
+				}
+				if s.Kept {
+					kept = append(kept, s.Task.ID)
+				}
+				after = append(after, s.RerunAfter)
+			}
+			if !slices.Equal(skipped, tt.skipped) || !slices.Equal(kept, tt.kept) || !slices.Equal(after, tt.rerunAfter) {
+				t.Errorf("skipped %v, kept %v, rerunAfter %q; want %v, %v, %q", skipped, kept, after, tt.skipped, tt.kept, tt.rerunAfter)
+			}
+		})
+	}
+}
+
+// externalThreeTasks is threeTasks with t2 acting outside the workdir.
+var externalThreeTasks = strings.Replace(threeTasks, "depends: t1\ndone when: b exists", "depends: t1\neffects: external\ndone when: b exists", 1)
+
+// rerunAfterEdit runs externalThreeTasks once (all done), then edits t1 so t2 and t3 would run again, and writes
+// extra into t2's field lines first (e.g. a "keep done:" line).
+func rerunAfterEdit(t *testing.T, extra string) *chatSessionFixture {
+	t.Helper()
+	fx := newThreeTaskFixture(t)
+	if err := os.WriteFile("plan.md", []byte(externalThreeTasks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runAutoYes(t, fx); err != nil {
+		t.Fatalf("run 1: %v\n%s", err, out)
+	}
+	edited := strings.Replace(externalThreeTasks, "Make a.", "Make a, twice.", 1)
+	edited = strings.Replace(edited, "effects: external\n", "effects: external\n"+extra, 1)
+	if err := os.WriteFile("plan.md", []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fx.Out.Reset()
+	return fx
+}
+
+//   - Verify a done external task that would run again is asked about first, default no, even with -yes: "y" runs it;
+//     "n" or Ctrl+D skips it in this run only and the run goes on; the answer is in the journal (question "rerun")
+func Test_Unit_AutoRun_ExternalRerunAsks(t *testing.T) {
+	tests := []struct {
+		name, input, answer, finished string
+	}{
+		{"yes", "y\n", "yes", "Finished: 3 done, 0 skipped."},
+		{"no", "n\n", "no", "Finished: 2 done, 1 skipped."},
+		{"blank is no", "\n", "no", "Finished: 2 done, 1 skipped."},
+		{"Ctrl+D", "", "no", "Finished: 2 done, 1 skipped."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := rerunAfterEdit(t, "")
+			fx.Session.Config.AssumeYes = true
+			if err := runAutoModeWith(t, fx, tt.input); err != nil {
+				t.Fatalf("run 2: %v\n%s", err, fx.Out.String())
+			}
+			out := fx.Out.String()
+			if !strings.Contains(out, "t2: Second (effects: external) was done in run 0001; it runs again after t1. Run it again? [y/N]: ") ||
+				!strings.Contains(out, tt.finished) || !strings.Contains(out, "✓ t3 done") {
+				t.Errorf("output:\n%s", out)
+			}
+			if tt.answer == "no" && !strings.Contains(out, "skip t2: Second (done in run 0001; you chose not to run it again)") {
+				t.Errorf("no skip line:\n%s", out)
+			}
+			events := journal(t, fx, 2)
+			i := slices.Index(eventTypes(events), "gate_answered:t2")
+			var ga state.GateAnswered
+			if i < 0 || json.Unmarshal(events[i].Data, &ga) != nil || ga.Answer != tt.answer || ga.Question != state.QuestionRerun {
+				t.Errorf("gate_answered = %+v (at %d), want %q to %q", ga, i, tt.answer, state.QuestionRerun)
+			}
+		})
+	}
+}
+
+//   - Verify with no terminal the run stops with "waiting" before the done external task (nothing recorded), and a
+//     "keep done:" line skips it without asking
+func Test_Unit_AutoRun_ExternalRerunWaitsOrKept(t *testing.T) {
+	fx := rerunAfterEdit(t, "")
+	fx.Session.Config.AssumeYes = true
+	reader := newPlainReader(t.Context(), strings.NewReader(""), fx.Out)
+	if err := autoMode(t.Context(), nil, fx.Session, reader, nil); !errors.Is(err, ErrNeedsPerson) {
+		t.Fatalf("autoMode: %v, want ErrNeedsPerson", err)
+	}
+	if out := fx.Out.String(); !strings.Contains(out, "no terminal to ask whether to run it again") ||
+		!strings.Contains(out, "Stopped: waiting. 1 done, 0 skipped, 0 failed, 2 not started.") {
+		t.Errorf("output:\n%s", out)
+	}
+	if got := eventTypes(journal(t, fx, 2)); slices.Contains(got, "gate_answered:t2") {
+		t.Errorf("journal records an answer nobody gave: %v", got)
+	}
+
+	fx = rerunAfterEdit(t, "keep done: not re-run after t1 changed (plan version 2)\n")
+	out, err := runAutoYes(t, fx)
+	if err != nil || strings.Contains(out, "Run it again?") ||
+		!strings.Contains(out, "skip t2: Second (done in run 0001, keep done: not re-run after t1 changed (plan version 2))") ||
+		!strings.Contains(out, "Finished: 2 done, 1 skipped.") {
+		t.Errorf("kept: %v\n%s", err, out)
 	}
 }

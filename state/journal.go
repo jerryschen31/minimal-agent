@@ -228,9 +228,13 @@ const (
 
 // GateAnswered is EventGateAnswered's data.
 type GateAnswered struct {
+	Question string `json:"question,omitempty"`  // "" for the task's gate; QuestionRerun for running a done external task again
 	Answer   string `json:"answer"`              // "yes" or "no"
 	WaitedMS int64  `json:"waited_ms,omitempty"` // how long the question waited for the answer; not running time
 }
+
+// QuestionRerun is GateAnswered.Question for "run this done external task again?" (agent's askRerunExternal).
+const QuestionRerun = "rerun"
 
 // RunEnded is EventRunEnded's data.
 type RunEnded struct {

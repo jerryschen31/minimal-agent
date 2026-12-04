@@ -1,0 +1,21 @@
+{
+  "provider": "openai",
+  "model": "gpt-5-mini",
+  "baseUrl": "https://api.openai.com/v1",
+  "apiKeyName": "OPENAI_API_KEY",
+  "maxTokens": 0,
+  "responseTimeoutSeconds": 300,
+
+  "workDir": ".",
+  "maxSteps": 20,
+
+  "maxPlanTasks": 30,
+  "maxTaskAttempts": 3,
+  "runTokenBudget": 2000000,
+  "taskTokenBudget": 0,
+  "runTimeoutMinutes": 60,
+
+  "denyRules": [],
+  "askRules": ["*delete*", "*remove*"],
+  "runCommands": []
+}

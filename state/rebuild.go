@@ -23,6 +23,9 @@ type TaskState struct {
 	Run      int           // the run that last started or finished it
 	Usage    Usage         // tokens over every attempt in every run (task_finished, attempt_usage)
 	Running  time.Duration // time over every ended attempt in every run: task_started to its task_finished or attempt_usage
+	// FinishOrder is when the task last finished (done or failed), counted over all runs of the plan: 1 = the first
+	// task_finished ever, 0 = never finished. The runner skips a done task only if it finished after every task before it.
+	FinishOrder int
 }
 
 // OpenCall is a call a crash cut off: its tool_before and the task it belonged to.
@@ -57,6 +60,9 @@ type PlanState struct {
 // Notes:
 //   - task_started → running (attempts +1); task_finished → its status, def hash, summary and verdict. Later events win,
 //     so a task done in run 1 and not touched since is still done in run 5.
+//   - Each task_finished also sets the task's FinishOrder from one counter over all runs. [agent] Runs are applied oldest
+//     first and events in journal order, so counting them gives the order tasks finished in; Seq restarts in each run
+//     and timestamps can tie, so neither would do. Nothing new is written to the journal.
 //   - run_ended marks the tasks still running in that run as interrupted. A run with no run_ended keeps them running:
 //     that is the task a crash cut off.
 //   - Open calls are counted per run; only the last run's are kept (Latest.OpenCalls). A resumed event closes the calls
@@ -69,6 +75,7 @@ type PlanState struct {
 func Rebuild(runs []RunEvents) (PlanState, error) {
 	s := PlanState{Tasks: map[string]TaskState{}}
 	attemptStart := map[string]time.Time{} // task ID → its current attempt's task_started time
+	finished := 0                          // task_finished events so far, over all runs: gives FinishOrder
 	for _, re := range runs {
 		rs := RunState{Run: re.Run, TornTail: re.TornTail}
 		open := map[string]OpenCall{}
@@ -91,6 +98,8 @@ func Rebuild(runs []RunEvents) (PlanState, error) {
 				if err = decodeData(e, &d); err == nil {
 					ts := s.Tasks[e.Task]
 					ts.Status, ts.DefHash, ts.Summary, ts.Verdict, ts.Run = d.Status, d.DefHash, d.Summary, d.Verdict, re.Run.Number
+					finished++
+					ts.FinishOrder = finished
 					ts.Usage = ts.Usage.Add(d.Usage)
 					ts.Running += attemptTime(attemptStart, e)
 					s.Tasks[e.Task] = ts

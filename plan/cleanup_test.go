@@ -598,3 +598,28 @@ func Test_Unit_PlanTitle(t *testing.T) {
 		}
 	}
 }
+
+// - Verify a "keep done:" line is read in any spelling, written back as "keep done: …" after reason, and left out of
+// the definition hash
+func Test_Unit_Cleanup_KeepDone(t *testing.T) {
+	p, fixes := mustCleanup(t, tasksFile(
+		"### t2: x", // 3
+		"reason: asked for",
+		"Keep-Done:  not re-run after t1 changed", // 5
+		"",
+		"body",
+	))
+	checkFixes(t, fixes, []Fix{{5, "Keep-Done:  not re-run after t1 changed", "keep done: not re-run after t1 changed"}})
+	task := p.Tasks[0]
+	if task.KeepDone != "not re-run after t1 changed" {
+		t.Fatalf("KeepDone = %q", task.KeepDone)
+	}
+	if !strings.Contains(task.Markdown(), "reason: asked for\nkeep done: not re-run after t1 changed\n") {
+		t.Errorf("written as:\n%s", task.Markdown())
+	}
+	plain := task
+	plain.KeepDone = ""
+	if plain.DefinitionHash() != task.DefinitionHash() {
+		t.Error("keep done changed the definition hash")
+	}
+}

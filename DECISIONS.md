@@ -5312,3 +5312,73 @@ Jerry's line for this review: be reasonable on guardrails; don't overfix obscure
   old ones under `ideas/`; it was not rewritten). `CLAUDE.md` and `mvps/mvp3|4/README.md` now point at
   `docs/plans/PLAN-autonomous-mode.md` and `docs/plans/PLAN-orchestrator-*.md`; those four files are not in the tree
   (only in git history), so the links stay dangling until they are restored.
+
+### 2026-12-03 — The plan is a lockfile: you edit the objective, plan mode updates the plan
+
+Jerry, after asking for an "Edit objective?" question after "Run now? N" (plan mode) and then asking what the plan file
+is for if editing the objective rebuilds it. Builds on `§ 2026-11-19 (later) — The plan file is auto mode's input`
+("two files only pay off if updating the plan is easy"); that entry's step U was never built.
+
+- **The objective is the only file a person edits in the normal flow** (by hand, or in plan mode's chat). The plan is
+  like `package-lock.json`: derived, reviewed as a diff, committed, never synced by hand. Hand-editing the plan stays
+  possible as an escape hatch.
+- **A changed objective updates the plan instead of failing** (today: "Updating a plan comes in step 4"). The planner
+  gets the old and new objective, the current plan and which tasks are done; unchanged tasks are kept exactly, so a done
+  task keeps its definition hash and the next run skips it. The user reviews the changes (`~` changed, `+` added,
+  `-` removed) and accepts.
+- **Order:** the plan update is built first; the "Edit objective? [Y/n]" question after "Run now? N" comes after it and
+  ends in a plan update rather than a new plan. *Why:* rebuilding a plan from scratch gives new task IDs and wording, so
+  every task, finished or not, would run again, which takes away the point of the plan file.
+- **Rejected:** one file (the planner appending `## Tasks` to the objective; the 2026-11-07 design, reversed 2026-11-08:
+  the LLM would rewrite the user's file) and no plan file (planning in memory each run: no review, no skipping of done
+  tasks). *Downside of the chosen model:* still two files on disk, and the update is an LLM call: Go can stop a kept task
+  from changing, but only the user's review catches a change that went further than asked.
+
+### 2026-12-03 — Plan update: operations, a re-run rule by order, no update during a run
+
+Jerry, settling the plan-update design (entry above). Build order: U0 re-run rule, U1 change summary, U2 `update_plan`,
+U3 plan-mode wiring, E1 "Edit objective? [Y/n]" after "Run now? N". Claude builds each after Jerry has seen its shape.
+
+- **`update_plan` names every existing task once:** `keep tN` (Go copies the task byte for byte), `change tN` (new fields
+  + reason), `remove tN` (reason), `add` (fields + reason; Go gives the next ID, never reusing one). From
+  `PLAN-plan-apply.md`.
+- **`remove` takes the task out of the plan but undoes nothing:** files it made stay, and the next run lists it as no
+  longer in the plan. When its output should go, the planner adds a cleanup task (the update prompt says so). *Why:* Go
+  can't know what "undo" means for a task.
+- **Re-run rule (Jerry): the first task that has to run makes every task after it run again,** in run order (`tasksToRun`:
+  file order, a task after the tasks it depends on), even tasks that are unchanged and don't depend on it. A done,
+  unchanged task is skipped only if it **finished after every task before it**, so a cascade cut short (budget, Ctrl+C,
+  crash) still re-runs the rest next time. The rule lives in the runner, so a hand-edited plan gets it too, and plan
+  mode's summary shows the same result. Replaces "no cascade in v1". An added task counts like a changed one; a removed
+  task re-runs nothing. *Downside:* a small change to an early task re-runs everything after it (tokens and time); the
+  budgets bound it and the summary shows it before you accept.
+- **No plan update while a run of the plan holds its lock** (`Home.Lock`).
+
+### 2026-12-03 — Re-runs ask first: plan mode asks per task, "keep done:", external tasks never re-run silently
+
+From a Copilot review comment on the re-run rule (entry above): a done, unchanged `effects: external` task was re-run
+whenever an earlier task ran, repeating an irreversible action, although `plan.EffectsExternal`'s comment and
+`plan-format.md` promised "never re-run automatically". Nothing in `agent/` had ever read `Effects`, so even a changed
+external task re-ran without a question before the cascade existed. Jerry's direction: ask during planning (it is
+interactive anyway), because a changed upstream task usually does make downstream ones stale.
+
+- **Plan mode asks, in Go, before "Accept this update?":** for each done task that `tasksToRun` marks `RerunAfter`,
+  "Run it again?" (`askReruns`, `agent/planupdate.go`). *Why Go, not the planner:* `tasksToRun` knows exactly which tasks
+  run again; a model can miss one, and missing an external task is the costly case. Order recomputed after each no (a
+  kept task may have been what made a later one run).
+- **Defaults (Jerry): yes for workdir tasks, no for external ones.** `-y` asks nothing: workdir tasks run again,
+  external ones are left to the run-time question.
+- **A no is stored in the plan as `keep done: not re-run after tN changed (plan version V)`** (`plan.Task.KeepDone`, not
+  in `DefinitionHash`, like `reason`). `tasksToRun` skips a done, unchanged task with it wherever it is (`taskStep.Kept`)
+  without stopping the cascade for later tasks. **It stays until the task changes (Jerry):** `keep` copies it, `change`
+  drops it. *Downside:* if a still-earlier task changes later, the kept task stays skipped without a question; the
+  summary shows it as "done, kept (keep done)".
+- **Run-time check (Copilot's "explicit gate"):** in `runPlan`, a done external task that isn't skipped (re-run by the
+  cascade, changed, or hand-edited) asks `Run it again? [y/N]` like a gate (`askRerunExternal`): journaled as
+  `gate_answered` with `question: "rerun"`; no (or Ctrl+D) skips it in this run only and the run goes on; no terminal →
+  `waiting` (exit 3); `-yes` never answers it. This makes the "never re-run without a person's yes" promise true for
+  every path, not only plan mode.
+- `tasksToRun`'s out-of-order case now names the skipped task that finished later (`lastID`) instead of the task just
+  before, so a kept task in between isn't named; same result as before when nothing is kept.
+- The second Copilot comment (`config.template.json` replaces chat mode's `askRules`): no change, by Jerry's call; the
+  template is for plan and auto mode only.

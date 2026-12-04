@@ -203,10 +203,14 @@ func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 // Notes:
 //   - fromFlag (the objective came from -objective): an existing plan that is up to date (plan.IsStale is false) and
 //     passes CheckComplete (the checks a new plan passes; a hand edit may have broken it) is shown and nothing else
-//     happens; a stale one is an error until plan updates exist (step 4), and one that fails the checks is an error
-//     listing the problems. A plan file that can't
-//     be read back is an error naming it. Without fromFlag the user chose to write the objective anew, so an existing
-//     plan is replaced.
+//     happens; one that fails the checks is an error listing the problems. A plan file that can't be read back is an
+//     error naming it. Without fromFlag the user chose to write the objective anew, so an existing plan is replaced.
+//   - A stale plan (fromFlag, the objective changed since it was made) is updated, not replaced (DECISIONS.md
+//     § 2026-12-03): startPlanUpdate takes the plan's lock (a run in progress is an error) and loads its run history,
+//     the planner runs with update_plan (planUpdate.job), and the changed and added tasks are shown in full, then
+//     updateSummary, then askReruns (for each done task that would run again because an earlier one runs: "Run it
+//     again?", default yes, no for an external task; a no writes "keep done:"), then "Accept this update? [Y/n]: ". Turning it down works as for a new plan; after /save the
+//     update runs again, from the same plan on disk. The lock is released before "Run now?" (and on any other way out).
 //   - The plan goes to pd.PlanPath (-plan, else next to the objective). A file there that is not a plan (no front
 //     matter, and Cleanup fails or finds no tasks) is the user's own file: only at a -plan path, and it is replaced
 //     only after "<file> exists and is not a plan. Replace it? [y/N]: " (-yes never answers it: an error instead).
@@ -220,8 +224,9 @@ func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //     /save the plan is made again and the questions repeat. No, Ctrl+D, or leaving the chat without /save write
 //     nothing.
 //   - Ctrl+C during the planner run ends plan mode with nothing written (runPlanner reports it).
-//   - After the plan is written, or an existing one is up to date: askRunNow ("Run now? [y/N]"; -yes answers yes), whose
-//     yes is an *ErrRunPlan for the caller.
+//   - After the plan is written, or an existing one is up to date: afterPlan ("Run now? [y/N]", -yes answers yes, whose
+//     yes is an *ErrRunPlan for the caller; after no, "Edit objective? [Y/n]", which reopens the chat and, after /save,
+//     calls planStep again to update the plan).
 func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, fromFlag bool) error {
 	pd := cs.ModeDetails.(*planModeDetails)
 	w := cs.OutBuffer
@@ -233,6 +238,7 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 
 	// what is at planPath now: nothing, a plan, a broken plan, or (only at a -plan path) a file of the user's that isn't a plan
 	replaceAsk := false // a -plan file that isn't a plan: ask before replacing it
+	var upd *planUpdate // set when the objective changed since the plan was made: the plan is updated, not replaced
 	data, err := os.ReadFile(planPath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -250,8 +256,12 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			return fmt.Errorf("%s: %w", planPath, cleanupErr)
 		default:
 			if old.IsStale(pd.Objective.Hash()) {
-				return fmt.Errorf("%s changed since %s was made. Updating a plan comes in step 4; for now, delete %s to plan from scratch",
-					pd.ObjectivePath, planPath, planPath)
+				// the objective changed: update the plan (its runs' history stays with it), holding its lock meanwhile
+				if upd, err = startPlanUpdate(cs, planPath, old); err != nil {
+					return err
+				}
+				defer upd.release()
+				break
 			}
 			// the same checks a new plan passes before it is saved: a hand edit may have broken it
 			if err := old.CheckComplete(cs.Config.MaxPlanTasks); err != nil {
@@ -259,12 +269,16 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			}
 			fmt.Fprint(w, plan.Summary(old))
 			fmt.Fprintf(w, "%s is up to date with %s.\n", planPath, pd.ObjectivePath)
-			return askRunNow(ctx, cs, reader, planPath)
+			return afterPlan(ctx, interrupts, cs, reader, old)
 		}
 	}
 
 	for {
-		p, err := runPlanner(ctx, interrupts, cs)
+		job, update := newPlanJob(cs, pd), (*planner.UpdatePlan)(nil)
+		if upd != nil {
+			job, update = upd.job(cs, pd) // a new tool each time: the objective may have been revised since
+		}
+		p, err := runPlanner(ctx, interrupts, cs, job)
 		if errors.Is(err, errPlannerInterrupted) {
 			fmt.Fprintln(w, "Planning interrupted.")
 			return noPlan()
@@ -272,11 +286,26 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(w, "\n"+p.Body()+"\n"+plan.Summary(p)) // the plan as its file will read (no front matter), then the summary
+		question := "Accept this plan? [Y/n]: "
+		if upd != nil {
+			// only the new text (changed and added tasks), then the changes and what the next run does
+			fmt.Fprint(w, "\n"+changedTasks(upd.old, p)+updateSummary(upd.old, p, update.RemovedWhy, upd.state))
+			question = "Accept this update? [Y/n]: "
+		} else {
+			fmt.Fprint(w, "\n"+p.Body()+"\n"+plan.Summary(p)) // the plan as its file will read (no front matter), then the summary
+		}
 
+		if upd != nil {
+			// done tasks the update would run again only because an earlier one runs: ask about each (-yes: none asked)
+			if p, err = askReruns(ctx, cs, reader, p, upd.state); errors.Is(err, io.EOF) {
+				return noPlan()
+			} else if err != nil {
+				return err
+			}
+		}
 		accept := cs.Config.AssumeYes
 		if !accept {
-			answer, err := reader.AskLine(ctx, "Accept this plan? [Y/n]: ")
+			answer, err := reader.AskLine(ctx, question)
 			if errors.Is(err, io.EOF) {
 				return noPlan()
 			}
@@ -302,8 +331,13 @@ func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession,
 			if err := writeFileAtomic(planPath, []byte(p.Markdown())); err != nil {
 				return fmt.Errorf("could not save %s: %w", planPath, err)
 			}
-			fmt.Fprintf(w, "Wrote %s (%d tasks).\n", planPath, len(p.Tasks))
-			return askRunNow(ctx, cs, reader, planPath)
+			if upd != nil {
+				upd.release() // before "Run now?": auto mode takes the lock itself
+				fmt.Fprintf(w, "Wrote %s (version %d, %d tasks).\n", planPath, p.Version, len(p.Tasks))
+			} else {
+				fmt.Fprintf(w, "Wrote %s (%d tasks).\n", planPath, len(p.Tasks))
+			}
+			return afterPlan(ctx, interrupts, cs, reader, p)
 		}
 
 		answer, err := reader.AskLine(ctx, "Enter chat mode to discuss and revise the plan (Y/n)? : ")
@@ -342,36 +376,62 @@ const plannerReminders = 2
 // plannerReplyMax is how many characters of the planner's last reply the no-plan error shows.
 const plannerReplyMax = 800
 
-// runPlanner runs the planner on the saved objective in pd and returns the plan propose_plan accepted.
+// plannerJob is what one planner run does: its tool, its prompts, and how to get the plan the tool accepted.
+// [agent] A new plan (propose_plan) and a plan update (update_plan) share everything else in runPlanner: the session
+// copy, hidden replies, the trace, Ctrl+C, the turn timeout and the reminders.
+type plannerJob struct {
+	tool     tools.Tool        // propose_plan or update_plan
+	prompt   string            // the system prompt: planner.PlanPrompt or planner.UpdatePrompt
+	first    string            // the first user message: planner.PlanMessage or planner.UpdateMessage
+	reminder string            // sent when the model replies with text instead of calling the tool
+	accepted func() *plan.Plan // the plan the tool accepted; nil until it accepts one
+	label    string            // what the user is told while it runs ("Making the plan for …")
+}
+
+// newPlanJob returns the planner job that makes a first plan for the saved objective in pd, with propose_plan.
+//
+// Notes: none.
+func newPlanJob(cs *ChatSession, pd *planModeDetails) plannerJob {
+	propose := planner.NewProposePlan(pd.ObjectivePath, *pd.Objective, cs.Config.MaxPlanTasks)
+	return plannerJob{
+		tool:     propose,
+		prompt:   planner.PlanPrompt,
+		first:    planner.PlanMessage(pd.ObjectivePath, *pd.Objective),
+		reminder: planner.ProposeReminder,
+		accepted: func() *plan.Plan { return propose.Accepted },
+		label:    "Making the plan for " + pd.ObjectivePath + " ...",
+	}
+}
+
+// runPlanner runs one planner job on the saved objective in pd and returns the plan its tool accepted.
 //
 // Notes:
-//   - It runs one ReAct turn on a copy of cs with planner.PlanPrompt as the system message, no prior messages (the
-//     planner sees only the saved objective, not the chat), and its own tools: the built-in and MCP tools
-//     (pd.plannerTools, without update_objective) plus a new propose_plan for this objective.
+//   - It runs one ReAct turn on a copy of cs with job.prompt as the system message, no prior messages (the planner
+//     sees only its first message, not the chat), and its own tools: the built-in and MCP tools (pd.plannerTools,
+//     without update_objective) plus job.tool.
 //   - The planner's reply text is hidden (planOutput.hideReplies; -debug shows it): planStep shows the checked plan.
 //   - The turn is traced as a task "plan", is limited by turnTimeoutSeconds like a chat turn, and is cancelled by
 //     Ctrl+C (then it returns errPlannerInterrupted).
-//   - When the model replies with text and no propose_plan call, it is reminded (planner.ProposeReminder, as the next
+//   - When the model replies with text and no tool call that is accepted, it is reminded (job.reminder, as the next
 //     user message after its reply) up to plannerReminders times, each a new ReAct loop over the messages so far. All
 //     of it is one task and shares the turn timeout.
 //   - Running out of steps is an error. Still no plan after the reminders is an error that shows the planner's last
 //     reply (its text is hidden while it runs) and how to plan the saved objective again (plannerNoPlanError).
-func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession) (plan.Plan, error) {
+func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, job plannerJob) (plan.Plan, error) {
 	pd := cs.ModeDetails.(*planModeDetails)
-	propose := planner.NewProposePlan(pd.ObjectivePath, *pd.Objective, cs.Config.MaxPlanTasks)
-	registry, err := tools.NewToolRegistry(slices.Concat(pd.plannerTools, []tools.Tool{propose}))
+	registry, err := tools.NewToolRegistry(slices.Concat(pd.plannerTools, []tools.Tool{job.tool}))
 	if err != nil {
 		return plan.Plan{}, err
 	}
 	pcs := *cs // [agent] a shallow copy: same provider, recorder, hooks and output; its own system message and tools
 	pcs.Tools = registry
-	pcs.SystemMsg = createSystemMessage(planner.PlanPrompt)
+	pcs.SystemMsg = createSystemMessage(job.prompt)
 	if po, ok := cs.Output.(planOutput); ok {
 		po.hideReplies = true // [agent] the planner's prose isn't for the user; the checked plan is shown by planStep
 		pcs.Output = po
 	}
 
-	cs.Output.System("Making the plan for " + pd.ObjectivePath + " ...")
+	cs.Output.System(job.label)
 	taskTrace := trace.StartTask(cs.Recorder, "plan "+pd.ObjectivePath)
 	defer taskTrace.End()
 
@@ -385,7 +445,7 @@ func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSessio
 	}
 
 	var msgs []model.ChatMessage // the run so far, the context of the next loop
-	next := model.CreateChatMessage("user", "user", planner.PlanMessage(pd.ObjectivePath, *pd.Objective), "", nil)
+	next := model.CreateChatMessage("user", "user", job.first, "", nil)
 	for reminded := 0; ; reminded++ {
 		turnMsgs, err := reActLoop(turnCtx, &pcs, taskTrace, msgs, next)
 		if err != nil {
@@ -395,8 +455,8 @@ func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSessio
 			}
 			return plan.Plan{}, fmt.Errorf("the planner failed: %w", err)
 		}
-		if propose.Accepted != nil {
-			return *propose.Accepted, nil
+		if p := job.accepted(); p != nil {
+			return *p, nil
 		}
 		// [agent] no error and no plan: the loop ended on a reply without tool calls (the last message)
 		if reminded == plannerReminders {
@@ -405,7 +465,7 @@ func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSessio
 			return plan.Plan{}, err
 		}
 		msgs = append(msgs, turnMsgs...)
-		next = model.CreateChatMessage("user", "user", planner.ProposeReminder, "", nil)
+		next = model.CreateChatMessage("user", "user", job.reminder, "", nil)
 	}
 }
 
@@ -701,30 +761,84 @@ type ErrRunPlan struct {
 // Notes: none.
 func (e *ErrRunPlan) Error() string { return "run the plan " + e.Path }
 
-// askRunNow asks "Run now? [y/N]" about the plan at planPath and returns an *ErrRunPlan for yes, nil for no.
+// afterPlan asks what to do with the plan p at pd.PlanPath once it is written or found up to date: run it, or edit the
+// objective (which then updates the plan), or neither.
+//
+// Notes:
+//   - "Run now? [y/N]" (askRunNow; -yes answers yes): yes is an *ErrRunPlan for the caller (main runs auto mode).
+//   - No: "Edit objective? [Y/n]: " (blank = yes). No, or Ctrl+D, prints the command that runs the plan later. Ctrl+D at
+//     "Run now?" does the same without asking it (the input is closed).
+//   - Yes: the objective chat reopens with planner.EditNote as its first message (the saved objective and this plan;
+//     the model recaps and asks what to change). The draft is already the saved objective, so /view and /edit work.
+//     Leaving without /save changes nothing ("Nothing changed; … is still up to date.").
+//   - After /save, planStep runs again as with -objective: the saved objective no longer matches the plan, so the plan
+//     is updated (or, saved unchanged, found up to date), and afterPlan is asked again. [agent] Calling planStep again
+//     reuses its stale check, lock and accept flow instead of a second copy; it recurses once per edit round.
+func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error {
+	pd := cs.ModeDetails.(*planModeDetails)
+	w := cs.OutBuffer
+	runLater := func() error {
+		fmt.Fprintf(w, "To run it later: %s\n", runCommand(pd.PlanPath))
+		return nil
+	}
+	run, err := askRunNow(ctx, cs, reader, pd.PlanPath)
+	if run {
+		return &ErrRunPlan{Path: pd.PlanPath}
+	}
+	if errors.Is(err, io.EOF) {
+		return runLater()
+	}
+	if err != nil {
+		return err
+	}
+	answer, err := reader.AskLine(ctx, "Edit objective? [Y/n]: ")
+	if errors.Is(err, io.EOF) || (err == nil && !isYes(answer, true)) {
+		return runLater()
+	}
+	if err != nil {
+		return err
+	}
+	pd.saved, pd.editNote = false, ""
+	saved, err := runObjectiveChat(ctx, interrupts, cs, reader, planner.EditNote(pd.ObjectivePath, *pd.Objective, pd.PlanPath, p))
+	if err != nil {
+		return err
+	}
+	if !saved {
+		fmt.Fprintf(w, "Nothing changed; %s is still up to date.\n", pd.PlanPath)
+		return runLater()
+	}
+	return planStep(ctx, interrupts, cs, reader, true)
+}
+
+// runCommand returns the command that runs the plan at planPath in auto mode, the path quoted if it needs it.
+//
+// Notes: none.
+func runCommand(planPath string) string {
+	if strings.ContainsAny(planPath, " \t'\"") {
+		return fmt.Sprintf("minagent -mode auto -plan %q", planPath)
+	}
+	return "minagent -mode auto -plan " + planPath
+}
+
+// askRunNow asks "Run now? [y/N]" about the plan at planPath and reports whether the answer was yes.
 //
 // Notes:
 //   - -yes answers yes (`-mode plan -objective x -yes` plans and runs in one go). Gates and resume questions in the
 //     run are still never answered by -yes.
-//   - No, or Ctrl+D, prints the command that runs the plan later.
-func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error {
+//   - Yes prints "Starting auto mode on …". Ctrl+D returns false and io.EOF; the caller says how to run it later.
+func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error) {
 	w := cs.OutBuffer
-	command := "minagent -mode auto -plan " + planPath
-	if strings.ContainsAny(planPath, " \t'\"") {
-		command = fmt.Sprintf("minagent -mode auto -plan %q", planPath)
-	}
 	if cs.Config.AssumeYes {
-		fmt.Fprintf(w, "Running it now (-yes; same as: %s)\n", command)
-		return &ErrRunPlan{Path: planPath}
+		fmt.Fprintf(w, "Running it now (-yes; same as: %s)\n", runCommand(planPath))
+		return true, nil
 	}
 	answer, err := reader.AskLine(ctx, "Run now? [y/N]: ")
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
+	if err != nil {
+		return false, err
 	}
-	if err != nil || !isYes(answer, false) {
-		fmt.Fprintf(w, "To run it later: %s\n", command)
-		return nil
+	if !isYes(answer, false) {
+		return false, nil
 	}
-	fmt.Fprintf(w, "Starting auto mode on %s (same as: %s)\n", planPath, command)
-	return &ErrRunPlan{Path: planPath}
+	fmt.Fprintf(w, "Starting auto mode on %s (same as: %s)\n", planPath, runCommand(planPath))
+	return true, nil
 }

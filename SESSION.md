@@ -1701,3 +1701,70 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
 - `PLAN-*.md` → `docs/plans/`; `ideas/` → `docs/ideas/`; references updated (see DECISIONS.md § 2026-11-20 — `PLAN-*.md` moved).
   `go build`, `go vet`, `go test -race ./...` pass.
 - The launchd ideas job now writes to `docs/ideas/` (see DECISIONS.md § 2026-11-20 — `PLAN-*.md` moved, "Update, same day").
+
+### 2026-12-03 — The plan as a lockfile: plan update designed, U0 (re-run rule) built
+
+- **Templates:** `config.template.json` (plan + auto: gpt-5-mini, `maxSteps` 20, 2M-token / 60-minute run limits;
+  leaves out `systemPrompt`, `builtinTools` and `askRules` so each mode keeps its own defaults) and
+  `config.auto.template.json` (auto only: adds `run_command` with `runCommands: ["go"]`, denies `go install` and
+  `go env -w`). Plan with the first; answer N to "Run now?" and run with the second. Not committed yet.
+- **Design** (DECISIONS.md § 2026-12-03, two entries): the objective is what you edit, the plan is a lockfile that plan
+  mode updates. Build order: U0 re-run rule → U1 change summary → U2 `update_plan` → U3 plan-mode wiring → E1
+  "Edit objective? [Y/n]" after "Run now? N" (Jerry's original request; it ends in a plan update, not a new plan).
+- **U0 built:** `state.TaskState.FinishOrder` (a counter over all `task_finished` events in `Rebuild`; no journal change);
+  `tasksToRun` skips done, unchanged tasks only up to the first task that runs and only while each finished after the
+  one before it; every later task runs (`taskStep.RerunAfter`, printed as `rerun tN: … runs again after tM`, its own
+  line rather than on the `▶` line so `runTask`'s signature is unchanged). Tests: `Test_Unit_Rebuild_FinishOrder`,
+  `Test_Unit_TasksToRun_Rerun` (7 cases); changed on purpose: `Test_Unit_TasksToRun` (t1 gets a `FinishOrder`) and
+  `Test_Unit_AutoRun_SkipsDoneTasks` (editing t1 now runs all 3 tasks, was 1). Mutation check: dropping the finish-order
+  test or the cascade each fails a test.
+- **Next:** U1, the change summary in `plan/` (`=`/`~`/`+`/`-` by ID and `DefinitionHash`, with each task's status from
+  the state, using `tasksToRun` for "skipped / runs again").
+- **U1 built** (same day): `plan/diff.go` — `Diff(old, new) []Change` (`=` `~` `+` `-` by ID and `DefinitionHash`; new
+  file order, removed last) and `UpdateSummary(p, changes, note)` (header counts, lined-up status column, `why:` lines,
+  assumptions); `plan.Summary` now shares `taskLabel`, `writeAssumptions`, `planHeading` with it (output unchanged).
+  `agent/planupdate.go` — `updateSummary(old, p, removedWhy, st)` gives each task's status from `tasksToRun` (the runner's
+  own rule) and adds "Next run: N skipped, M run."; nothing calls it until U3. Small change from the shape: the line
+  layout lives in `plan/` (one place for both summaries) and the agent passes a `note` callback. Tests:
+  `Test_Unit_Diff`, `Test_Unit_UpdateSummary`, `_NoChanges` (plan); `Test_Unit_UpdateSummary_AfterARun`, `_NeverRan`,
+  `_OtherStatuses` (agent). Spacing counts as unchanged only for plans read through Cleanup (or built by propose_plan).
+  **Next:** U2, `update_plan`; open point for it: `keep` clears the copied task's `reason:` (not in the hash).
+- **U2 built** (same day): `agent/planner/updateplan.go` — the `update_plan` tool (`NewUpdatePlan(old, o, maxTasks,
+  history)`, `NextID`, `Accepted`, `RemovedWhy`). Operations in new-plan order; `keep` copies the task and clears its
+  reason (hash unchanged); `change`/`add` give the whole task + a one-line reason; `remove` a reason. The model names an
+  added task's ID itself (so other tasks can depend on it) and Go refuses an ID the plan or the history used. Same
+  `plan_id`, version + 1, new objective hash and copy; task notes and hand-added sections kept. `prompt.go`: `PlanPrompt`
+  split into `planIntro + taskRules + planOutro` (checked byte-identical in-session, no permanent test), `UpdatePrompt`
+  (= update intro + `taskRules` + update rules, incl. the re-run cost), `UpdateMessage` (old/new objective, current plan,
+  task status, first new ID; parts in tags), `UpdateReminder`. `propose.go`: `proposedTask.toTask` shared by both tools;
+  `readBack` now accepts the `##` sections the plan already has. Tests: `updateplan_test.go` (7), 2 in `prompt_test.go`;
+  propose tests unchanged. Nothing calls `update_plan` until U3.
+  **Next:** U3, plan-mode wiring (stale plan → lock check → load state → update run → `updateSummary` → accept → write).
+- **U3 built** (same day): plan mode updates a stale plan instead of failing. `runPlanner(ctx, interrupts, cs, job)`
+  takes a `plannerJob` (tool, prompt, first message, reminder, accepted, label); `newPlanJob` (propose_plan) and
+  `planUpdate.job` (update_plan) build one. `agent/planupdate.go`: `startPlanUpdate` (ResolveStateDir → OpenHome →
+  NewPlanRef → Lock → Load, like `openRun`; a held lock is an error, nothing written), `release` (idempotent; called
+  before "Run now?" and deferred), `changedTasks` (changed/added tasks in full via the new `plan.Task.Markdown`).
+  `planStep`: the stale branch starts the update and the accept loop picks the job; "Accept this update? [Y/n]",
+  "Wrote … (version N, M tasks)". Tests: `Test_Unit_PlanMode_UpdatesStalePlan`, `_UpdateUsesHistory`,
+  `_UpdateRefusedDuringRun`, `_UpdateDeclined`, `_UpdateReminder`, `_UpdateYes`; **removed on purpose:**
+  `Test_Unit_PlanMode_ObjectiveFlag_StalePlan` (it expected the old "step 4" error; replaced by `_UpdatesStalePlan`).
+  Docs: `plan-format.md` (new section "Changing the objective"), `auto-mode.md`, `CLAUDE.md`, `PLAN-auto-mode.md`.
+  **Not tried yet with a real model.** **Next:** E1, "Edit objective? [Y/n]" after "Run now? N", ending in this update.
+- **E1 built** (same day; Jerry's original request): after "Run now? N", "Edit objective? [Y/n]" (blank = yes) reopens
+  the objective chat with `planner.EditNote` (saved objective + plan; the model recaps and asks what to change). `/save`
+  → `planStep(…, fromFlag=true)` again, which finds the plan stale and updates it (U3), then asks "Run now?" again
+  (recursion, one level per edit round). `/exit` → "Nothing changed; … is still up to date." `afterPlan` replaces the
+  direct `askRunNow` calls; `askRunNow` now returns `(bool, error)` and no longer prints "To run it later"
+  (`runCommand` builds that line). Ctrl+D at "Run now?" skips the edit question; `-yes` never reaches it. Tests:
+  `Test_Unit_PlanMode_EditObjective_UpdatesPlan`, `_No`, `_ExitWithoutSave`, `_EndOfInput`, `_NotAskedWithYes`,
+  `Test_Unit_EditNote`; no existing test changed. The plan-update slice (U0–U3 + E1) is done; **next:** a live run
+  with gpt-5-mini on `examples/objective-test-5.md` (edit round + update), then step 3 (orchestrator mode).
+- **Re-run questions built** (same day, from the PR's Copilot review; see `DECISIONS.md § 2026-12-03 — Re-runs ask
+  first`): plan mode asks "Run it again?" for each done task an update would re-run (default Y, N for external), a no
+  writes `keep done:`; auto mode asks before re-running any done external task (`askRerunExternal`). New:
+  `plan.Task.KeepDone`, `taskStep.Kept`, `state.GateAnswered.Question` / `QuestionRerun`, `askReruns`. Tests:
+  `Test_Unit_Cleanup_KeepDone`, `Test_Unit_UpdatePlan_KeepDoneStaysUntilChanged`, `Test_Unit_TasksToRun_KeepDone`,
+  `Test_Unit_AutoRun_ExternalRerunAsks`, `_ExternalRerunWaitsOrKept`, `Test_Unit_PlanMode_UpdateAsksReruns`,
+  `_UpdateRerunsEndOfInputAndYes`; no existing test changed or removed. Copilot's `config.template.json` comment: no
+  change (Jerry). **Next:** unchanged (live gpt-5-mini run, then step 3).

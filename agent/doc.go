@@ -78,6 +78,7 @@
 //	  func tasksToRun(p plan.Plan, st state.PlanState) (steps []taskStep, removed []string)
 //	  func runPlan(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, gates promptReader) runResult
 //	  func askGate(ctx context.Context, ar *autoRun, t plan.Task, gates promptReader, w io.Writer) (state.StopReason, error)
+//	  func askRerunExternal(ctx context.Context, ar *autoRun, s taskStep, gates promptReader, w io.Writer) (bool, state.StopReason, error)
 //	  func runTask(ctx context.Context, cs *ChatSession, ar *autoRun, p plan.Plan, t plan.Task, deps map[string]string, crash string) (string, state.StopReason, error)
 //	  func finishFailed(ar *autoRun, t plan.Task, summary, verdict string, used state.Usage, err error) error
 //	  func (ar *autoRun) end(cs *ChatSession, res runResult, traceDir, traceRunID string, w io.Writer) error
@@ -165,7 +166,8 @@
 //	  func planMode(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader) error
 //	  func objectiveFromFlag(value string, now time.Time, w io.Writer) (string, error)
 //	  func planStep(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, fromFlag bool) error
-//	  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession) (plan.Plan, error)
+//	  func newPlanJob(cs *ChatSession, pd *planModeDetails) plannerJob
+//	  func runPlanner(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, job plannerJob) (plan.Plan, error)
 //	  func plannerNoPlanError(lastReply string, reminded int, replan string) error
 //	  func planPathFor(planFlag, objectivePath string) string
 //	  func replanCommand(cs *ChatSession, pd *planModeDetails) string
@@ -183,7 +185,18 @@
 //	  func writeFileAtomic(path string, data []byte) error
 //	  func isYes(answer string, def bool) bool
 //	  func (e *ErrRunPlan) Error() string
-//	  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) error
+//	  func afterPlan(ctx context.Context, interrupts <-chan os.Signal, cs *ChatSession, reader promptReader, p plan.Plan) error
+//	  func runCommand(planPath string) string
+//	  func askRunNow(ctx context.Context, cs *ChatSession, reader promptReader, planPath string) (bool, error)
+//
+//	planupdate.go
+//	  func updateSummary(old, p plan.Plan, removedWhy map[string]string, st state.PlanState) string
+//	  func taskStatusWord(s state.TaskStatus) string
+//	  func startPlanUpdate(cs *ChatSession, path string, old plan.Plan) (*planUpdate, error)
+//	  func (u *planUpdate) release()
+//	  func (u *planUpdate) job(cs *ChatSession, pd *planModeDetails) (plannerJob, *planner.UpdatePlan)
+//	  func changedTasks(old, p plan.Plan) string
+//	  func askReruns(ctx context.Context, cs *ChatSession, reader promptReader, p plan.Plan, st state.PlanState) (plan.Plan, error)
 //
 //	react.go
 //	  func callToolSafely(ctx context.Context, tool tools.Tool, args json.RawMessage) (result string, err error)
