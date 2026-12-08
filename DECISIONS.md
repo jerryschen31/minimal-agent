@@ -5382,3 +5382,27 @@ interactive anyway), because a changed upstream task usually does make downstrea
   before, so a kept task in between isn't named; same result as before when nothing is kept.
 - The second Copilot comment (`config.template.json` replaces chat mode's `askRules`): no change, by Jerry's call; the
   template is for plan and auto mode only.
+
+### 2026-12-07 — Refocus: a minimal MCP host with skills, A2A and an orchestrator; the plan engine goes
+
+**Decided (Jerry):** the code had lost focus. Its purpose is the schematic in `scratch/mcp.png`: an **MCP host** that
+gains capabilities through MCP servers, with a small required core (e.g. tracing); **skills** (markdown files) for
+taste, policy and conventions; **A2A** to work with other agents. **Autonomous mode stays essential** (a long-term goal,
+an orchestrator LLM that manages workers, keeps talking to them and creates tasks until the goal is met), but the
+Terraform-style plan engine goes: it only suits workflow-shaped tasks. Plan: `docs/plans/PLAN-refocus.md`.
+
+- **Reversed:** the plan as a lockfile (`§ 2026-12-03 — The plan as a lockfile`), the objective↔plan hash sync, plan
+  updates and re-run questions, Go-side scheduling (`tasksToRun`), and the director's per-task verdicts (`§ 2026-11-19`
+  and the auto-mode step 1 entries). Superseded by this entry.
+- **Plan mode becomes Claude Code's:** read-only tools while planning (a hook), an `exit_plan` tool, a free-form
+  `.plan.md`. *The plan is the way in, not a contract.*
+- **Recovery keeps only the conversation:** an append-only message log per session plus `-resume`; a tool call cut off
+  without a result gets an "interrupted" error result. Replaces the per-run task journal and `state.Rebuild`.
+- **Orchestrator:** an agent session with tools (`start_worker`, `message_worker`, `wait_workers`, `update_tasks`,
+  `ask_person`, `finish`); workers in-process first, then over A2A. Replaces the orchestrator-mode step planned on
+  2026-11-20 (worker as a child process over MCP stdio).
+- **Kept:** usage meter and budgets, the synced-append and lock code from `state/`, tracing, hooks/approval, workspace.
+- **No bloat (Jerry):** after the freeze, removing unused code and features is the default, and a simpler design is
+  preferred (e.g. the conversation log over the task journal).
+- **Frozen as `mvps/mvp5/`** (commit `260f15a`, module `…/minimal-agent/mvp5`), like mvp3/mvp4. *Downside:* the root has
+  no autonomous mode between the deletion (R2) and the orchestrator (R5); mvp5 still runs it.

@@ -26,6 +26,9 @@ extensible ReAct agent in Go. Two generations live side by side:
   2026-10-15 (serial) and 2026-10-16 (parallel tasks, `director.maxParallel`; worker types, `"workers"`); see
   `mvps/mvp4/README.md`, `docs/plans/PLAN-orchestrator-mode-serial.md`, `docs/plans/PLAN-orchestrator-mode-parallel.md`,
   `docs/plans/PLAN-orchestrator-worker-types.md` and `DECISIONS.md § mvp4 reference build` / `§ Slice D` / `§ Slice E`. Also for reading; mvp3 stays the frozen autonomous-mode reference.
+- `mvps/mvp5/` — a frozen copy of the root code at `260f15a` (2026-12-07): the Terraform-style plan engine (objective↔plan
+  sync, plan updates, per-run journal, Go-side scheduling, director verdicts), kept for reading before the refocus
+  removed it from the root (`docs/plans/PLAN-refocus.md`, `DECISIONS.md § 2026-12-07 — Refocus`). Like mvp1, don't edit it.
 - `mvps/mvp1/tradeoffs/language-scorecard.md` — the worked argument for Go over TS/Python/Rust. Extend this
   rather than re-arguing from scratch; it sets the expected depth for design justifications here.
 - `prompts/`, `mvps/mvp1/prompts/`, `mvps/mvp1/output/` — transcripts of prior sessions and real run logs

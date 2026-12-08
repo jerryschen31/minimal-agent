@@ -1773,3 +1773,16 @@ whose expectation changed; never edit `mvp1`–`mvp4`; never write to the real `
   questions, then draws `updateSummary` from the answered plan. New test `Test_Unit_PlanMode_UpdateSummaryAfterReruns`
   (fails on the old order); no test changed or removed. The other comment (`config.template.json` askRules) again
   needs no change.
+
+### 2026-12-07 — Refocus agreed; mvp5 frozen
+
+- Jerry: the code lost focus; the purpose is a minimal MCP host + skills + A2A, with autonomous mode (orchestrator LLM
+  managing workers) kept and the Terraform-style plan engine dropped. See `DECISIONS.md § 2026-12-07 — Refocus` and
+  `docs/plans/PLAN-refocus.md` (steps R1–R8).
+- **R1 done:** `mvps/mvp5/` = `git archive HEAD` (`260f15a`) of the root packages, configs, examples and the three user
+  guides; module renamed to `github.com/jerryschen31/minimal-agent/mvp5`; `go run ./cmd/codemap` regenerated its map;
+  `go build`, `go vet`, `go test ./...` pass there. Uncommitted root changes (the three config templates,
+  `examples/nibbles/`) were not copied.
+- **Next:** R2, delete the plan engine at the root (list in the plan). Open questions: R3 — keep `state/` shrunk or move
+  journal+lock into `memory`; R5 — parallel workers from the start or serial first.
+- The previous "next: live gpt-5-mini run, then step 3 orchestrator mode" is dropped.
